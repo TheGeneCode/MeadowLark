@@ -60,6 +60,12 @@ jobs:
       - name: Install the matrix interpreter
         run: uv python install ${{ matrix.python-version }}
 
+      # PyQt6 wheels bundle Qt but not these system libs; ubuntu-latest lacks them (found by
+      # running CI, 2026-11-28). Offscreen needs no X server.
+      - name: Install Qt runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
+
       # --locked (not the bare `uv sync`) so every leg installs the SAME resolved set and a
       # uv.lock that has drifted from pyproject.toml fails CI. Without it, a 3.12 failure
       # cannot be attributed to the interpreter rather than to a different resolution.
