@@ -1,12 +1,16 @@
 """
 Guards the link between pyproject.toml's declared Python floor and its copies.
 
-.github/workflows/ci.yml documents (in its own comments) that the `test` job's
-matrix "must cover the full `requires-python` range in pyproject.toml" -- but a
-comment is not enforcement. This module reads the floor out of `requires-python`
-(rather than repeating the literal "3.12", so the two cannot silently drift) and
-proves the `test` job's matrix names it. Mirrors the equivalent guard in the
-sibling genekit repo (`python/tests/test_packaging_metadata.py`,
+.github/workflows/ci.yml documents (in its own comments) that every OS leg of
+the `test` job runs the `requires-python` floor and the matrix ceiling, and that
+Windows runs the full range -- but a comment is not enforcement. This module
+loads ci.yml with PyYAML, expands `jobs.test.strategy.matrix` the way GitHub
+does (cross product of the axes, minus `exclude`, plus `include`), and asserts
+that per-OS shape against the floor read out of `requires-python` (rather than
+a repeated literal, so the two cannot silently drift). A regex over the file
+cannot do this: it cannot tell an excluded leg from one that runs. Mirrors the
+equivalent guard in the sibling genekit repo
+(`python/tests/test_packaging_metadata.py`,
 `test_ci_matrix_actually_exercises_the_declared_floor`).
 
 A second group of tests guards the other places the 2026-09 `>=3.12` -> `>=3.11`
@@ -18,25 +22,97 @@ stale once before -- it said "Python 3.10+" while `pyproject.toml` said
 is satisfiable somewhere in the supported range.
 """
 
+import itertools
 import re
 import tomllib
+from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from packaging.markers import Marker
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
-_CI_PYTHON_VERSION_LIST = re.compile(r"python-version:\s*\[([^\]]*)\]")
-_CI_PYTHON_VERSION_SCALAR = re.compile(r"""python-version:\s*["'](\d+\.\d+)["']""")
-_CI_QUOTED_VERSION = re.compile(r"""["'](\d+\.\d+)["']""")
+_RESERVED_MATRIX_KEYS = frozenset({"include", "exclude"})
 
 
-def _extract_versions(text: str) -> set[str]:
-    versions = set(_CI_PYTHON_VERSION_SCALAR.findall(text))
-    for listed in _CI_PYTHON_VERSION_LIST.findall(text):
-        versions.update(_CI_QUOTED_VERSION.findall(listed))
-    return versions
+def _load_workflow(name: str) -> dict[str, Any]:
+    with (_REPO_ROOT / ".github" / "workflows" / name).open(encoding="utf-8") as handle:
+        loaded = yaml.safe_load(handle)
+    assert isinstance(loaded, dict), f"{name} did not parse to a mapping"
+    return loaded
+
+
+def _matrix_entries(matrix: dict[str, Any], key: str) -> list[dict[str, object]]:
+    entries = matrix.get(key, [])
+    assert isinstance(entries, list), f"matrix {key!r} is not a list: {entries!r}"
+    for entry in entries:
+        assert isinstance(entry, dict), f"matrix {key!r} entry is not a mapping: {entry!r}"
+    return entries
+
+
+def _expand_matrix(matrix: dict[str, Any]) -> list[dict[str, object]]:
+    """
+    GitHub's documented expansion: cross product of list axes, minus `exclude`, plus `include`.
+
+    Per "Expanding or adding matrix configurations": an `exclude` entry drops every
+    combination matching ALL of its keys (so a partial entry drops many). `include` is
+    applied after `exclude`; each entry merges into every original combination where none
+    of its original-axis keys conflicts (added non-axis keys may overwrite each other),
+    and becomes a new combination if it merged into none. Combinations appended by an
+    earlier `include` entry are not merge targets -- GitHub's own fruit/animal example
+    keeps `{fruit: banana}` and `{fruit: banana, animal: cat}` as two jobs.
+    """
+    axes = {key: values for key, values in matrix.items() if key not in _RESERVED_MATRIX_KEYS}
+    for key, values in axes.items():
+        assert isinstance(values, list), f"matrix axis {key!r} is not a list: {values!r}"
+
+    combos: list[dict[str, object]] = (
+        [dict(zip(axes, values, strict=True)) for values in itertools.product(*axes.values())]
+        if axes
+        else []
+    )
+
+    for entry in _matrix_entries(matrix, "exclude"):
+        unknown = sorted(set(entry) - set(axes))
+        # GitHub rejects these too; a typo'd key would otherwise exclude nothing silently.
+        assert not unknown, f"exclude entry {entry!r} names non-axis keys {unknown}"
+        combos = [
+            combo
+            for combo in combos
+            if not all(combo[key] == value for key, value in entry.items())
+        ]
+
+    original_count = len(combos)
+    for entry in _matrix_entries(matrix, "include"):
+        merged = False
+        for combo in combos[:original_count]:
+            if all(combo[key] == value for key, value in entry.items() if key in axes):
+                combo.update(entry)
+                merged = True
+        if not merged:
+            combos.append(dict(entry))
+    return combos
+
+
+def _versions_by_os(combos: list[dict[str, object]]) -> dict[str, set[str]]:
+    by_os: dict[str, set[str]] = {}
+    for combo in combos:
+        os_name = combo.get("os")
+        version = combo.get("python-version")
+        assert isinstance(os_name, str), f"matrix combination has no string `os`: {combo!r}"
+        assert isinstance(version, str), (
+            f"python-version {version!r} is not a string -- quote it in the workflow: "
+            f"unquoted YAML 3.10 loads as the float 3.1 (combination: {combo!r})"
+        )
+        by_os.setdefault(os_name, set()).add(version)
+    return by_os
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(map(int, version.split(".")))
 
 
 def _requires_python_floor() -> str:
@@ -51,85 +127,163 @@ def test_ci_matrix_actually_exercises_the_declared_floor() -> None:
     """
     A declared floor that no CI leg runs is a claim, not a fact.
 
-    Written to fail loudly rather than emptily: a workflow reformat that broke
-    the extraction would otherwise leave a green no-op, so a non-empty result
-    and a plausible version count are asserted before the membership check.
-    The slice matters too -- the `lint` job carries its own unrelated
-    `UV_PYTHON` pin, and searching the whole file would risk that (or a future
-    job) masking a `test` job matrix that had genuinely dropped the floor.
+    Written to fail loudly rather than emptily: a workflow reshape that broke
+    the expansion would otherwise leave a green no-op, so a non-empty result,
+    the shipped OS, and a plausible version count are asserted before the
+    per-OS membership checks. Scoping to `jobs.test` keeps the `lint` job's
+    unrelated `UV_PYTHON` pin (or a future job) from masking a `test` matrix
+    that had genuinely dropped the floor.
     """
-    workflow = (_REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    test_job = _load_workflow("ci.yml")["jobs"]["test"]
+    matrix = test_job["strategy"]["matrix"]
+    by_os = _versions_by_os(_expand_matrix(matrix))
+    assert by_os, "the test job's matrix expanded to no legs; the guard went stale"
+    assert "windows-latest" in by_os, f"no windows-latest leg in the test matrix: {sorted(by_os)}"
 
-    start = re.search(r"^  test:$", workflow, re.MULTILINE)
-    assert start is not None, "no '  test:' job key found in ci.yml; the slice boundary moved"
-    end = re.search(r"^  lint:$", workflow, re.MULTILINE)
-    assert end is not None, "no '  lint:' job key found in ci.yml; the slice boundary moved"
-    assert end.start() > start.start(), "ci.yml job order changed; the test-job slice is inverted"
-    test_job = workflow[start.start() : end.start()]
-
-    versions = _extract_versions(test_job)
-    assert versions, "no python-version values extracted from the test job; the regex went stale"
-    assert len(versions) >= 3, (
-        f"test matrix names too few interpreters to be the real one: {sorted(versions)}"
-    )
+    axis = set(matrix["python-version"])
+    assert len(axis) >= 3, f"test matrix names too few interpreters to be the real one: {axis}"
 
     floor = _requires_python_floor()
-    assert floor in versions, (
-        f"declared floor {floor} is not in the CI test matrix: {sorted(versions)}"
+    # Numeric, not string, max: "3.9" > "3.14" as strings.
+    ceiling = max(axis, key=_version_key)
+    for os_name, versions in by_os.items():
+        ordered = sorted(versions, key=_version_key)
+        assert floor in versions, f"{os_name} does not run the declared floor {floor}: {ordered}"
+        assert ceiling in versions, f"{os_name} does not run the ceiling {ceiling}: {ordered}"
+
+    assert by_os["windows-latest"] == axis, (
+        "the shipped platform must run the full range: "
+        f"{sorted(by_os['windows-latest'], key=_version_key)} != {sorted(axis, key=_version_key)}"
+    )
+    assert test_job["runs-on"] == "${{ matrix.os }}", (
+        f"test job runs-on is {test_job['runs-on']!r}; without the matrix.os wiring "
+        "the os axis is decorative"
     )
 
 
-def test_ci_version_list_regex_does_not_cross_a_closing_bracket() -> None:
-    r"""
-    `[^\]]*` must stop at the first `]`.
-
-    So a second bracketed matrix key on the same job (e.g. an `os: [...]`
-    axis) can never bleed into the captured version list.
-    """
-    text = 'python-version: ["3.12", "3.13"]\nos: [windows-latest, ubuntu-latest]\n'
-    assert _CI_PYTHON_VERSION_LIST.findall(text) == ['"3.12", "3.13"']
-    assert _extract_versions(text) == {"3.12", "3.13"}
+def test_ci_matrix_real_shape_is_eight_legs() -> None:
+    """Pins the runner-minute budget: a deleted exclude line (or a new axis value) fails here."""
+    matrix = _load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    legs = Counter(combo["os"] for combo in _expand_matrix(matrix))
+    assert legs == {"windows-latest": 4, "ubuntu-latest": 2, "macos-latest": 2}
 
 
-def test_ci_version_regexes_ignore_matrix_interpolation_syntax() -> None:
-    """
-    Matrix interpolation syntax must not be mistaken for a literal version pin.
-
-    `python-version: ${{ matrix.python-version }}` (the job-level env wiring
-    in the real workflow) names the matrix key, not a literal version -- if
-    it were, the `test` job's own env line would trivially "satisfy" the
-    extraction regardless of the matrix's actual contents.
-    """
-    text = "name: py${{ matrix.python-version }}\nUV_PYTHON: ${{ matrix.python-version }}\n"
-    assert _extract_versions(text) == set()
+def test_expand_matrix_cross_product() -> None:
+    combos = _expand_matrix({"os": ["a", "b"], "python-version": ["3.11", "3.14"]})
+    assert combos == [
+        {"os": "a", "python-version": "3.11"},
+        {"os": "a", "python-version": "3.14"},
+        {"os": "b", "python-version": "3.11"},
+        {"os": "b", "python-version": "3.14"},
+    ]
 
 
-def test_ci_matrix_slice_excludes_the_lint_jobs_unrelated_pin() -> None:
-    """
-    Regression guard for why the real test slices to the `test:` job first.
-
-    The `lint` job pins its own interpreter via `UV_PYTHON` for unrelated
-    reasons (ruff reads `target-version` from `requires-python`, not the
-    running interpreter). This synthetic workflow drops "3.12" from the
-    `test` job's own matrix so the slice's effect is provable independent of
-    the real ci.yml's current leg shape.
-    """
-    synthetic = (
-        "  test:\n"
-        "    strategy:\n"
-        "      matrix:\n"
-        '        python-version: ["3.13", "3.14"]\n'
-        "  lint:\n"
-        '    UV_PYTHON: "3.12"\n'
+def test_expand_matrix_partial_exclude_drops_every_match() -> None:
+    combos = _expand_matrix(
+        {
+            "os": ["a", "b"],
+            "python-version": ["3.11", "3.12", "3.13"],
+            "exclude": [{"os": "b"}],
+        }
     )
-    start = re.search(r"^  test:$", synthetic, re.MULTILINE)
-    end = re.search(r"^  lint:$", synthetic, re.MULTILINE)
-    assert start is not None
-    assert end is not None
-    sliced = synthetic[start.start() : end.start()]
+    assert combos == [
+        {"os": "a", "python-version": "3.11"},
+        {"os": "a", "python-version": "3.12"},
+        {"os": "a", "python-version": "3.13"},
+    ]
 
-    assert _extract_versions(sliced) == {"3.13", "3.14"}
-    assert "3.12" not in _extract_versions(sliced)
+
+def test_expand_matrix_exclude_rejects_non_axis_key() -> None:
+    """A typo'd exclude key would otherwise match nothing and silently keep every leg."""
+    with pytest.raises(AssertionError, match="python_version"):
+        _expand_matrix({"os": ["a"], "exclude": [{"python_version": "3.11"}]})
+
+
+def test_expand_matrix_include_new_combo_when_axis_value_conflicts() -> None:
+    combos = _expand_matrix(
+        {
+            "os": ["a"],
+            "python-version": ["3.11"],
+            "include": [{"os": "b", "python-version": "3.14"}],
+        }
+    )
+    assert combos == [
+        {"os": "a", "python-version": "3.11"},
+        {"os": "b", "python-version": "3.14"},
+    ]
+
+
+def test_expand_matrix_include_merges_extra_key_into_matching_combos() -> None:
+    combos = _expand_matrix({"os": ["a", "b"], "include": [{"os": "a", "experimental": True}]})
+    assert combos == [{"os": "a", "experimental": True}, {"os": "b"}]
+
+
+def test_expand_matrix_exclude_then_include_can_readd() -> None:
+    combos = _expand_matrix(
+        {
+            "os": ["a", "b"],
+            "python-version": ["3.11", "3.12"],
+            "exclude": [{"os": "b", "python-version": "3.12"}],
+            "include": [{"os": "b", "python-version": "3.12"}],
+        }
+    )
+    assert {"os": "b", "python-version": "3.12"} in combos
+    assert len(combos) == 4
+
+
+def test_expand_matrix_matches_githubs_documented_example() -> None:
+    """
+    The fruit/animal example from GitHub's "Expanding or adding matrix configurations".
+
+    Pins the subtle rules together: added keys may be overwritten (green -> pink),
+    original axis values never are, and an appended combination (`{fruit: banana}`)
+    is not a merge target for a later include entry.
+    """
+    combos = _expand_matrix(
+        {
+            "fruit": ["apple", "pear"],
+            "animal": ["cat", "dog"],
+            "include": [
+                {"color": "green"},
+                {"color": "pink", "animal": "cat"},
+                {"fruit": "apple", "shape": "circle"},
+                {"fruit": "banana"},
+                {"fruit": "banana", "animal": "cat"},
+            ],
+        }
+    )
+    assert combos == [
+        {"fruit": "apple", "animal": "cat", "color": "pink", "shape": "circle"},
+        {"fruit": "apple", "animal": "dog", "color": "green", "shape": "circle"},
+        {"fruit": "pear", "animal": "cat", "color": "pink"},
+        {"fruit": "pear", "animal": "dog", "color": "green"},
+        {"fruit": "banana"},
+        {"fruit": "banana", "animal": "cat"},
+    ]
+
+
+def test_expand_matrix_rejects_scalar_axis() -> None:
+    with pytest.raises(AssertionError, match="'os'"):
+        _expand_matrix({"os": "windows-latest"})
+
+
+def test_versions_by_os_rejects_unquoted_float_version() -> None:
+    with pytest.raises(AssertionError, match="quote it"):
+        _versions_by_os([{"os": "a", "python-version": 3.1}])
+
+
+def test_release_build_waits_on_the_whole_ci_workflow() -> None:
+    """
+    release.yml must build only after every ci.yml job and matrix leg passes.
+
+    A reusable-workflow caller job finishes after all of the called workflow's jobs,
+    so `build: needs: ci` is what gates a release on the POSIX legs too.
+    """
+    jobs = _load_workflow("release.yml")["jobs"]
+    assert jobs["ci"]["uses"] == "./.github/workflows/ci.yml"
+    needs = jobs["build"]["needs"]
+    needs = [needs] if isinstance(needs, str) else needs
+    assert "ci" in needs, f"release build no longer waits on ci: needs={needs!r}"
 
 
 def test_pyproject_requires_python_floor_matches_helper() -> None:
@@ -384,6 +538,8 @@ def test_ci_typecheck_job_syncs_full_dev_env_then_runs_basedpyright() -> None:
     assert run is not None, "typecheck job never runs `uv run basedpyright`"
     assert sync.start() < run.start(), "basedpyright runs before the dependency sync"
 
+
+def test_no_workflow_carries_dead_private_genekit_auth() -> None:
     """
     Guard: no workflow carries the dead private-genekit auth step (the repo is public).
 

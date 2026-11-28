@@ -16,17 +16,28 @@ concurrency:
 
 jobs:
   test:
-    name: py${{ matrix.python-version }}
-    runs-on: windows-latest
+    # Job names carry the OS: without it the ubuntu and windows 3.11 legs would both be "py3.11".
+    # No required status check binds these names (main's ruleset only blocks deletion/force-push).
+    name: ${{ matrix.os }} py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       # A failure on the floor must not cancel the ceiling — the whole point of the
       # matrix is knowing WHICH interpreters broke.
       fail-fast: false
       matrix:
-        # Must cover the full `requires-python` range in pyproject.toml. Lowering that
-        # floor means adding a leg here; tests/test_ci_workflow.py enforces it.
+        # Windows (the only shipped platform today) runs the full `requires-python` range;
+        # POSIX runs only the floor and the ceiling -- macOS runner minutes are slow (free on
+        # this public repo, but they gate every PR). Excluding (not including) the middle legs
+        # means a new ceiling lands on every OS by default; tests/test_ci_workflow.py enforces
+        # floor + ceiling on every OS and the full range on Windows.
+        os: [windows-latest, ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
+        exclude:
+          - { os: ubuntu-latest, python-version: "3.12" }
+          - { os: ubuntu-latest, python-version: "3.13" }
+          - { os: macos-latest, python-version: "3.12" }
+          - { os: macos-latest, python-version: "3.13" }
     env:
       # Selects the interpreter for every uv command in this job. Takes precedence over
       # .python-version, which stays 3.14 for local dev and the release build. Note that
@@ -35,18 +46,25 @@ jobs:
       UV_PYTHON: ${{ matrix.python-version }}
       # Eight test modules build a QApplication at import time. windows-latest happens to
       # give Qt's default "windows" plugin a usable desktop session, but that is a property
-      # of the runner image, not of the suite. Pin the headless platform explicitly.
+      # of the runner image, not of the suite. Pin the headless platform explicitly; offscreen
+      # also means the Linux runner needs no X server.
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: true
-          # Without a per-leg suffix all three legs share one cache key and thrash it.
-          cache-suffix: py${{ matrix.python-version }}
+          # Without a per-leg suffix every leg shares one cache key and thrashes it.
+          cache-suffix: ${{ matrix.os }}-py${{ matrix.python-version }}
 
       - name: Install the matrix interpreter
         run: uv python install ${{ matrix.python-version }}
+
+      # PyQt6 wheels bundle Qt but not these system libs; ubuntu-latest lacks them (found by
+      # running CI, 2026-11-28). Offscreen needs no X server.
+      - name: Install Qt runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
 
       # --locked (not the bare `uv sync`) so every leg installs the SAME resolved set and a
       # uv.lock that has drifted from pyproject.toml fails CI. Without it, a 3.12 failure
@@ -54,13 +72,19 @@ jobs:
       - name: Sync the locked dependency set
         run: uv sync --locked --group dev
 
-      # If UV_PYTHON were ever ignored, all three legs would silently run 3.14 and the
+      # If UV_PYTHON were ever ignored, every leg would silently run 3.14 and the
       # matrix would go green while covering nothing. Assert the env we are about to test in.
+      # The wanted version arrives via env (not interpolated into the script) -- script-injection
+      # hygiene, same as release.yml.
       - name: Assert the synced environment matches the matrix leg
-        run: uv run --no-sync python -c "import sys; got = '.'.join(map(str, sys.version_info[:2])); want = '${{ matrix.python-version }}'; assert got == want, f'matrix leg wants {want}, environment is {got}'"
+        env:
+          WANT_PY: ${{ matrix.python-version }}
+        run: uv run --no-sync python -c "import os, sys; got = '.'.join(map(str, sys.version_info[:2])); want = os.environ['WANT_PY']; assert got == want, f'matrix leg wants {want}, environment is {got}'"
 
       - run: uv run --no-sync pytest -q
 
+  # lint and typecheck stay windows-only: ruff output and the basedpyright result do not
+  # depend on the runner OS (basedpyright is clean under --pythonplatform Linux/Darwin too).
   lint:
     name: ruff
     runs-on: windows-latest
