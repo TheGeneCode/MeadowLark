@@ -31,7 +31,8 @@ if _plugin is None or _plugin.origin is None:
 PLUGIN_DIR = Path(_plugin.origin).parent
 
 # Deno's default node_modules is links (junctions / symlinks). PyInstaller's datas walk drops or
-# flattens them, and Deno then cannot resolve packages in the frozen app.
+# flattens them, and Deno then cannot resolve packages in the frozen app. File links (POSIX
+# .bin/<cmd> shims, which hoisted still writes) are copied as files and are not reported.
 SERVER_DIR = Path("vendor/bgutil-pot-provider/server")
 _links = linked_entries(SERVER_DIR / "node_modules")
 if _links:

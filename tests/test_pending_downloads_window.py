@@ -115,7 +115,7 @@ def test_refresh_pending_button_with_explicit_records_updates_text_and_visibilit
 
     win._refresh_pending_button([_pending_record(), _pending_record(url="u2")])
 
-    assert texts[-1] == "⏳ 2"
+    assert texts[-1] == "2"
     assert visibilities[-1] is True
 
 
@@ -140,7 +140,7 @@ def test_refresh_pending_button_none_loads_from_disk(tmp_path: Path) -> None:
 
     win._refresh_pending_button(None)
 
-    assert texts[-1] == "⏳ 1"
+    assert texts[-1] == "1"
 
 
 def test_refresh_pending_button_forwards_to_open_dialog(tmp_path: Path) -> None:
@@ -182,7 +182,7 @@ def test_remove_pending_downloads_removes_from_store_and_refreshes_button(
 
     remaining = load_pending_queue(path)
     assert [r["url"] for r in remaining] == ["keep"]
-    assert texts[-1] == "⏳ 1"
+    assert texts[-1] == "1"
 
 
 def test_remove_pending_downloads_removes_every_given_url_in_one_write(

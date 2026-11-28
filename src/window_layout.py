@@ -1,6 +1,6 @@
 """Main-window layout: resolution tile grid, top buttons and podcast container."""
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -32,6 +32,7 @@ from src.resolutions import (
     source_key,
 )
 from src.settings_dialog import enabled_heights, get_str_setting
+from src.status_icons import StatusIcon, status_icon
 from src.ui_classes import DropLabel, PlaylistButton
 from src.window_base import WindowState
 
@@ -85,10 +86,9 @@ class LayoutMixin(WindowState):
         )
         self.podcastIndicator = QPushButton("", self)
         self.podcastIndicator.setFixedSize(34, 34)
+        self.podcastIndicator.setIconSize(QSize(24, 24))
         self.podcastIndicator.setFlat(True)
-        self.podcastIndicator.setStyleSheet(
-            "font-size:18px;background:transparent;border:0px",
-        )
+        self.podcastIndicator.setStyleSheet("background:transparent;border:0px")
         self.podcastIndicator.setToolTip("Podcast status")
         self.podcastIndicator.clicked.connect(self._show_podcast_status)
         container = QWidget()
@@ -114,7 +114,8 @@ class LayoutMixin(WindowState):
         self.buttonFailed.setStyleSheet("color:#d9534f;font-weight:bold;")
         self.buttonFailed.clicked.connect(self._show_failed_downloads)
         self.buttonFailed.setVisible(False)
-        self.buttonPending = QPushButton("⏳")
+        # Hourglass is a painted icon (no Linux text font has U+23F3); the count is the text.
+        self.buttonPending = QPushButton(status_icon(StatusIcon.WAITING), "")
         self.buttonPending.setToolTip("Pending downloads — waiting to become available")
         self.buttonPending.setStyleSheet("color:#8a6d3b;font-weight:bold;")
         self.buttonPending.clicked.connect(self._show_pending_downloads)

@@ -99,7 +99,8 @@ class DownloadListsMixin(WindowState):
         """Sync the pending button's count and visibility with the store."""
         if records is None:
             records = load_pending_queue(self.pending_queue_path)
-        self.buttonPending.setText(f"⏳ {len(records)}")
+        # The hourglass is the button's painted icon (set in LayoutMixin); text is the count only.
+        self.buttonPending.setText(str(len(records)))
         self.buttonPending.setVisible(bool(records))
         if self._pending_dialog is not None:
             self._pending_dialog.set_records(records)

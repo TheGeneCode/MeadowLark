@@ -31,6 +31,7 @@ from src.podcast_filtering import (
 )
 from src.podcast_helpers import fetch_latest_accessible_entry
 from src.settings_dialog import get_int_setting, get_setting
+from src.status_icons import StatusIcon, status_icon
 from src.window_base import WindowState
 from src.ydl_options import build_podcast_outtmpl, podcast_base_dir
 
@@ -427,15 +428,17 @@ class PodcastCheckMixin(WindowState):
 
         state: one of 'checking', 'busy', 'pending', 'all_good', 'error'
         """
+        # Painted icons, not emoji text: see src/status_icons.py for why.
         states = {
-            "checking": ("⏳", "Checking podcasts..."),
-            "busy": ("🔄", "Downloads queued/active for podcasts"),
-            "pending": ("⏳", "Pending SponsorBlock info for some episodes"),
-            "all_good": ("✅", "All podcasts up to date"),
-            "error": ("⚠️", "Error while checking podcasts"),
+            "checking": (StatusIcon.WAITING, "Checking podcasts..."),
+            "busy": (StatusIcon.BUSY, "Downloads queued/active for podcasts"),
+            "pending": (StatusIcon.WAITING, "Pending SponsorBlock info for some episodes"),
+            "all_good": (StatusIcon.OK, "All podcasts up to date"),
+            "error": (StatusIcon.WARNING, "Error while checking podcasts"),
         }
-        symbol, tip = states.get(state, ("❔", "Unknown podcast status"))
-        self.podcastIndicator.setText(symbol)
+        kind, tip = states.get(state, (StatusIcon.UNKNOWN, "Unknown podcast status"))
+        self.podcastIndicator.setText("")
+        self.podcastIndicator.setIcon(status_icon(kind))
         self.podcastIndicator.setToolTip(tip)
 
     def _schedule_podcast_rechecks(self, statuses: list[dict]) -> None:
