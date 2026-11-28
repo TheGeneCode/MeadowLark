@@ -1,11 +1,44 @@
 # -*- mode: python ; coding: utf-8 -*-
+# One spec for Windows (onedir -> installer/setup.iss) and macOS (onedir + BUNDLE -> dist/MeadowLark.app).
+import importlib.metadata
+import importlib.util
+import sys
+import sysconfig
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+
+sys.path.insert(0, SPECPATH)  # noqa: F821 -- SPECPATH is injected by PyInstaller
+from src.config import deno_exe_name  # noqa: E402
+
+# Off again before copy_metadata runs: with the repo root first on sys.path, importlib.metadata
+# picks up a stale local meadowlark.egg-info instead of the installed dist-info.
+sys.path.remove(SPECPATH)  # noqa: F821
+
+IS_MACOS = sys.platform == "darwin"
+
+# PyInstaller runs this spec with the venv's interpreter, so "scripts" is the venv's Scripts
+# dir on Windows and its bin dir on POSIX -- where the `deno` wheel installs its executable.
+DENO = Path(sysconfig.get_path("scripts")) / deno_exe_name()
+if not DENO.is_file():
+    raise SystemExit(f"Deno not found at {DENO}; run `uv sync --locked --group dev` first")
+
+# The bgutil plugin's own directory, wherever this OS keeps site-packages.
+_plugin = importlib.util.find_spec("yt_dlp_plugins.extractor.getpot_bgutil")
+if _plugin is None or _plugin.origin is None:
+    raise SystemExit("bgutil-ytdlp-pot-provider is not installed in this venv")
+PLUGIN_DIR = Path(_plugin.origin).parent
+
+# macOS: PyInstaller turns the .png into .icns (needs Pillow, in the dev group).
+ICON = "resources/icons/meadowlark.png" if IS_MACOS else "resources/icons/meadowlark.ico"
+# UPX invalidates macOS code signatures; arm64 macOS refuses to run unsigned code.
+USE_UPX = not IS_MACOS
 
 a = Analysis(
     ["meadowlark.pyw"],
     pathex=[],
     binaries=[
-        (".venv/Scripts/deno.exe", "."),
+        (str(DENO), "."),
     ],
     datas=copy_metadata("meadowlark")
     + copy_metadata("bgutil-ytdlp-pot-provider")
@@ -14,10 +47,7 @@ a = Analysis(
         # (cookies.txt, archive.txt, playlists/, *_queue.json, failed_downloads.json) that a
         # local build would otherwise bundle into the installer.
         ("resources/icons", "resources/icons"),
-        (
-            ".venv/Lib/site-packages/yt_dlp_plugins/extractor",
-            "yt-dlp-plugins/extractor",
-        ),
+        (str(PLUGIN_DIR), "yt-dlp-plugins/extractor"),
         ("vendor/bgutil-pot-provider/server", "bgutil-server"),
     ],
     hiddenimports=[
@@ -47,9 +77,12 @@ exe = EXE(
     name="MeadowLark",
     debug=False,
     strip=False,
-    upx=True,
+    upx=USE_UPX,
     console=False,
-    icon="resources/icons/meadowlark.ico",
+    icon=ICON,
+    target_arch="arm64" if IS_MACOS else None,
+    codesign_identity=None,
+    entitlements_file=None,
 )
 
 coll = COLLECT(
@@ -58,7 +91,21 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=USE_UPX,
     upx_exclude=[],
     name="MeadowLark",
 )
+
+if IS_MACOS:
+    app = BUNDLE(  # noqa: F821 -- injected by PyInstaller
+        coll,
+        name="MeadowLark.app",
+        icon=ICON,
+        bundle_identifier="io.github.thegenecode.meadowlark",
+        version=importlib.metadata.version("meadowlark"),
+        info_plist={
+            "CFBundleName": "MeadowLark",
+            "CFBundleDisplayName": "MeadowLark",
+            "NSHighResolutionCapable": True,
+        },
+    )

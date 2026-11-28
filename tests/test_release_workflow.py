@@ -14,10 +14,12 @@ import ast
 import importlib.util
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from src.release_assets import PLATFORM_ASSETS, WINDOWS_INSTALLER
+from src.release_assets import MACOS_APP_ZIP, PLATFORM_ASSETS, WINDOWS_INSTALLER
+from tests._workflows import job, load_workflow, run_text, steps, triggers
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SETUP_ISS = _REPO_ROOT / "installer" / "setup.iss"
@@ -312,3 +314,103 @@ def test_every_spec_hidden_import_resolves() -> None:
     assert "wakepy" in names, "spec parsing found no hidden imports; the guard is blind"
     missing = [name for name in names if importlib.util.find_spec(name) is None]
     assert not missing, f"hiddenimports name modules that do not exist: {missing}"
+
+
+# --- build-macos job (Phase 2 of the macOS app release build) -------------------------------
+
+
+def _release_job(name: str) -> dict[str, Any]:
+    return job(load_workflow("release.yml"), name)
+
+
+def _step_named(job_def: dict[str, Any], name: str) -> dict[str, Any]:
+    (found,) = [s for s in steps(job_def) if (s.get("with") or {}).get("name") == name]
+    return found
+
+
+def test_build_macos_needs_ci_on_arm64_runner() -> None:
+    mac = _release_job("build-macos")
+    assert mac["needs"] == "ci"
+    assert mac["runs-on"] == "macos-latest"
+
+
+def test_build_macos_hygiene_matches_build() -> None:
+    mac = _release_job("build-macos")
+    setup_uv = [s for s in steps(mac) if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")]
+    assert [s["with"]["enable-cache"] for s in setup_uv] == [False]
+    assert "RELEASE_TAG" in mac["env"]
+    text = run_text(mac)
+    assert "scripts/release_version.py --event" in text
+    assert "uv sync --locked" in text
+
+
+def test_both_builds_resolve_version_via_script() -> None:
+    release = load_workflow("release.yml")
+    for name in ("build", "build-macos"):
+        assert "scripts/release_version.py" in run_text(job(release, name)), name
+    assert "uv version --short" not in _RELEASE.read_text(encoding="utf-8")
+
+
+def test_build_macos_zips_with_ditto_keep_parent() -> None:
+    text = run_text(_release_job("build-macos"))
+    assert "ditto -c -k --keepParent dist/MeadowLark.app" in text
+    assert MACOS_APP_ZIP.filename("${VERSION}") in text
+    assert not [line for line in text.splitlines() if line.lstrip().startswith("zip ")]
+
+
+def test_build_macos_writes_sha256_and_uploads_both() -> None:
+    upload = _step_named(_release_job("build-macos"), "macos-release")
+    path = upload["with"]["path"]
+    assert f"release_output/{MACOS_APP_ZIP.glob}" in path
+    assert f"release_output/{MACOS_APP_ZIP.glob}.sha256" in path
+
+
+def test_build_macos_runs_every_check() -> None:
+    text = run_text(_release_job("build-macos"))
+    assert "macos_app_checks.py bundle" in text
+    (self_test,) = [ln for ln in text.splitlines() if "macos_app_checks.py self-test" in ln]
+    assert "--require-ffmpeg" in self_test
+    assert "macos_app_checks.py gui" in text
+
+
+def test_smoke_evidence_uploads_even_on_failure() -> None:
+    assert _step_named(_release_job("build-macos"), "macos-smoke")["if"] == "always()"
+
+
+def test_dispatch_dry_run_never_publishes() -> None:
+    release = load_workflow("release.yml")
+    assert "workflow_dispatch" in triggers(release)
+    publishing = [
+        s
+        for j in release["jobs"].values()
+        for s in j.get("steps", [])
+        if str(s.get("uses", "")).startswith(
+            ("actions/attest-build-provenance@", "softprops/action-gh-release@"),
+        )
+    ]
+    assert publishing, "no publishing steps found; the guard went stale"
+    assert all(s.get("if") == "github.event_name == 'push'" for s in publishing)
+
+
+def test_spec_has_no_hardcoded_venv_layout() -> None:
+    text = _SPEC.read_text(encoding="utf-8")
+    for needle in (".venv/Scripts", ".venv/Lib", "deno.exe"):
+        assert needle not in text, needle
+
+
+def test_spec_bundles_macos_app() -> None:
+    tree = ast.parse(_SPEC.read_text(encoding="utf-8"))
+    bundles = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "BUNDLE"
+    ]
+    assert len(bundles) == 1
+    kwargs = {k.arg: k.value for k in bundles[0].keywords}
+    name = kwargs["name"]
+    ident = kwargs["bundle_identifier"]
+    assert isinstance(name, ast.Constant)
+    assert name.value == "MeadowLark.app"
+    assert isinstance(ident, ast.Constant)
+    assert isinstance(ident.value, str)
+    assert ident.value

@@ -2,6 +2,9 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  # Dry run: builds and smoke-tests both platforms from the branch it is run on. The attest and
+  # publish steps are `if: github.event_name == 'push'`, so nothing is ever released from here.
+  workflow_dispatch:
 
 # Least privilege by default; only the build job widens it.
 permissions:
@@ -16,6 +19,8 @@ jobs:
     needs: ci
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write      # create the GitHub Release and upload assets
       id-token: write      # OIDC token for attest-build-provenance
@@ -33,24 +38,15 @@ jobs:
           # No cache in the job that publishes artifacts: a restored cache is input we did not build.
           enable-cache: false
 
-      - name: Check the tag matches pyproject.toml
-        shell: pwsh
-        run: |
-          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') {
-            throw "Tag '$env:RELEASE_TAG' is not vX.Y.Z"
-          }
-          $version = $env:RELEASE_TAG.Substring(1)
-          $declared = (uv version --short).Trim()
-          if ($declared -ne $version) {
-            throw "Tag $env:RELEASE_TAG but pyproject.toml declares $declared -- run scripts/release.ps1, which commits the bump before tagging"
-          }
-          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
       - name: Install the locked dependency set (incl. dev group for PyInstaller)
         run: uv sync --locked --group dev
 
       - name: Install package in editable mode (required for copy_metadata in spec)
         run: uv pip install -e .
+
+      - name: Resolve the release version (on a tag push the tag must match pyproject.toml)
+        id: version
+        run: uv run --no-sync python scripts/release_version.py --event "$env:GITHUB_EVENT_NAME" --tag "$env:RELEASE_TAG"
 
       - name: Set up PO-token provider (deno install)
         run: uv run --no-sync python scripts/setup_pot_provider.py --skip-warm
@@ -107,14 +103,102 @@ jobs:
           $lines -join "`n" | Out-File -FilePath release_notes.md -Encoding utf8
 
       - name: Attest build provenance
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: installer_output/MeadowLark-Setup-*.exe
 
       - name: Create GitHub Release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           body_path: release_notes.md
           files: |
             installer_output/MeadowLark-Setup-*.exe
             installer_output/MeadowLark-Setup-*.exe.sha256
+
+  # Experimental, unsigned Apple Silicon .app (roadmap Item C). Nobody on the project owns a Mac,
+  # so everything is proven here: log lines, the self-test JSON, a screenshot, the app's log.
+  build-macos:
+    needs: ci
+    runs-on: macos-latest  # arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          # No cache in a job that publishes artifacts: a restored cache is input we did not build.
+          enable-cache: false
+
+      - name: Install the locked dependency set (incl. dev group for PyInstaller)
+        run: uv sync --locked --group dev
+
+      - name: Install package in editable mode (required for copy_metadata in spec)
+        run: uv pip install -e .
+
+      - name: Resolve the release version (on a tag push the tag must match pyproject.toml)
+        id: version
+        run: uv run --no-sync python scripts/release_version.py --event "$GITHUB_EVENT_NAME" --tag "$RELEASE_TAG"
+
+      # On this runner deno install fetches the darwin-arm64 native modules
+      # (canvas, @swc/core, oxc-resolver, @node-rs/xxhash); node_modules is never committed.
+      - name: Set up PO-token provider (deno install)
+        run: uv run --no-sync python scripts/setup_pot_provider.py --skip-warm
+
+      - name: Build app bundle
+        run: uv run --no-sync pyinstaller meadowlark.spec
+
+      # Zip first, then check an extracted copy: every check below runs on the bytes we ship.
+      # ditto keeps the bundle's symlinks and code signature; plain `zip` breaks both.
+      - name: Package zip and checksum
+        run: |
+          APP_ZIP="MeadowLark-macOS-${VERSION}.zip"
+          mkdir -p release_output smoke smoke_artifacts
+          ditto -c -k --keepParent dist/MeadowLark.app "release_output/${APP_ZIP}"
+          (cd release_output && shasum -a 256 "${APP_ZIP}" > "${APP_ZIP}.sha256")
+          cat "release_output/${APP_ZIP}.sha256"
+          ditto -x -k "release_output/${APP_ZIP}" smoke
+
+      - name: Check the bundle (codesign, arm64, native modules, bundled Deno, PO-token provider)
+        run: uv run --no-sync python scripts/macos_app_checks.py bundle smoke/MeadowLark.app
+
+      # After packaging on purpose: FFmpeg is not bundled on macOS; it is only here for the PATH check.
+      - name: Install FFmpeg with Homebrew
+        run: command -v ffmpeg || brew install ffmpeg
+
+      - name: Self-test the way Finder starts it (CWD /, launchd PATH)
+        run: uv run --no-sync python scripts/macos_app_checks.py self-test smoke/MeadowLark.app --out smoke_artifacts/self-test.json --require-ffmpeg
+
+      - name: Launch the GUI and take a screenshot
+        run: uv run --no-sync python scripts/macos_app_checks.py gui smoke/MeadowLark.app --artifacts smoke_artifacts
+
+      - name: Upload smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-smoke
+          path: smoke_artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-release
+          path: |
+            release_output/MeadowLark-macOS-*.zip
+            release_output/MeadowLark-macOS-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

@@ -30,19 +30,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from packaging.markers import Marker
+
+from tests._workflows import load_workflow
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _RESERVED_MATRIX_KEYS = frozenset({"include", "exclude"})
-
-
-def _load_workflow(name: str) -> dict[str, Any]:
-    with (_REPO_ROOT / ".github" / "workflows" / name).open(encoding="utf-8") as handle:
-        loaded = yaml.safe_load(handle)
-    assert isinstance(loaded, dict), f"{name} did not parse to a mapping"
-    return loaded
 
 
 def _matrix_entries(matrix: dict[str, Any], key: str) -> list[dict[str, object]]:
@@ -134,7 +128,7 @@ def test_ci_matrix_actually_exercises_the_declared_floor() -> None:
     unrelated `UV_PYTHON` pin (or a future job) from masking a `test` matrix
     that had genuinely dropped the floor.
     """
-    test_job = _load_workflow("ci.yml")["jobs"]["test"]
+    test_job = load_workflow("ci.yml")["jobs"]["test"]
     matrix = test_job["strategy"]["matrix"]
     by_os = _versions_by_os(_expand_matrix(matrix))
     assert by_os, "the test job's matrix expanded to no legs; the guard went stale"
@@ -163,7 +157,7 @@ def test_ci_matrix_actually_exercises_the_declared_floor() -> None:
 
 def test_ci_matrix_real_shape_is_eight_legs() -> None:
     """Pins the runner-minute budget: a deleted exclude line (or a new axis value) fails here."""
-    matrix = _load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    matrix = load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
     legs = Counter(combo["os"] for combo in _expand_matrix(matrix))
     assert legs == {"windows-latest": 4, "ubuntu-latest": 2, "macos-latest": 2}
 
@@ -279,7 +273,7 @@ def test_release_build_waits_on_the_whole_ci_workflow() -> None:
     A reusable-workflow caller job finishes after all of the called workflow's jobs,
     so `build: needs: ci` is what gates a release on the POSIX legs too.
     """
-    jobs = _load_workflow("release.yml")["jobs"]
+    jobs = load_workflow("release.yml")["jobs"]
     assert jobs["ci"]["uses"] == "./.github/workflows/ci.yml"
     needs = jobs["build"]["needs"]
     needs = [needs] if isinstance(needs, str) else needs
