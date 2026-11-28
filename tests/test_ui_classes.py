@@ -203,10 +203,10 @@ class TestPlaylistButton:
             button.mousePressEvent(event)
             # Should call parent implementation for non-right-click
 
-    @patch("src.ui_classes.startfile")
+    @patch("src.ui_classes.open_local_path")
     def test_playlist_button_mouse_press_right_click_exists(
         self,
-        mock_startfile: MagicMock,
+        mock_open: MagicMock,
     ) -> None:
         """Test right-click opens playlist file if it exists."""
         with patch("src.ui_classes.Path") as mock_path_class:
@@ -222,14 +222,14 @@ class TestPlaylistButton:
 
             button.mousePressEvent(event)
 
-            mock_startfile.assert_called_once_with(mock_path)
+            mock_open.assert_called_once_with(mock_path)
 
-    @patch("src.ui_classes.startfile")
+    @patch("src.ui_classes.open_local_path")
     @patch("src.ui_classes.write_template_playlist_file")
     def test_playlist_button_mouse_press_right_click_not_exists(
         self,
         mock_write_template: MagicMock,
-        mock_startfile: MagicMock,
+        mock_open: MagicMock,
     ) -> None:
         """Right-click on a missing playlist file creates a template then opens it."""
         with patch("src.ui_classes.Path") as mock_path_class:
@@ -246,14 +246,14 @@ class TestPlaylistButton:
             button.mousePressEvent(event)
 
             mock_write_template.assert_called_once_with(mock_path)
-            mock_startfile.assert_called_once_with(mock_path)
+            mock_open.assert_called_once_with(mock_path)
 
-    @patch("src.ui_classes.startfile")
+    @patch("src.ui_classes.open_local_path")
     @patch("src.ui_classes.write_template_playlist_file")
     def test_playlist_button_mouse_press_right_click_template_write_fails(
         self,
         mock_write_template: MagicMock,
-        mock_startfile: MagicMock,
+        mock_open: MagicMock,
     ) -> None:
         """If template creation fails, the error is logged and the file is not opened."""
         mock_write_template.side_effect = OSError("disk full")
@@ -272,12 +272,12 @@ class TestPlaylistButton:
                 button.mousePressEvent(event)
                 mock_log.assert_called_once()
 
-            mock_startfile.assert_not_called()
+            mock_open.assert_not_called()
 
-    @patch("src.ui_classes.startfile")
+    @patch("src.ui_classes.open_local_path")
     def test_playlist_button_mouse_press_right_click_null_byte_path_logged(
         self,
-        mock_startfile: MagicMock,
+        mock_open: MagicMock,
     ) -> None:
         """
         An embedded null byte in playlist_path is logged, not raised.
@@ -298,4 +298,4 @@ class TestPlaylistButton:
             button.mousePressEvent(event)
             mock_log.assert_called_once()
 
-        mock_startfile.assert_not_called()
+        mock_open.assert_not_called()

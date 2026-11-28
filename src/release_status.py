@@ -76,8 +76,16 @@ def release_at_from_timestamp(timestamp: float | None) -> str | None:
     if timestamp is None:
         return None
     try:
-        aware_utc = datetime.fromtimestamp(float(timestamp), tz=UTC)
-    except (OverflowError, OSError, TypeError, ValueError):
+        value = float(timestamp)
+    except (TypeError, ValueError):
+        return None
+    # Pre-1970 is never a real release time. Guard explicitly: only Windows'
+    # datetime.fromtimestamp raises OSError for negatives; Linux/macOS return 1969 dates.
+    if value < 0:
+        return None
+    try:
+        aware_utc = datetime.fromtimestamp(value, tz=UTC)
+    except (OverflowError, OSError, ValueError):  # NaN -> ValueError; huge -> Overflow/OSError
         return None
     return aware_utc.astimezone().isoformat(timespec="seconds")
 

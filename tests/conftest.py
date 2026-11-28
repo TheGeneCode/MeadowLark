@@ -27,6 +27,11 @@ os.environ["VID_DL_ERROR_LOG"] = str(_TEST_LOG_DIR / "error_log.txt")
 os.environ["VID_DL_HISTORY_LOG"] = str(_TEST_LOG_DIR / "history_log.txt")
 os.environ["VID_DL_YTDLP_DEBUG_LOG"] = str(_TEST_LOG_DIR / "ytdlp_debug.log")
 
+# `import meadowlark` must work on Linux/macOS too; see tests/_vd_loader.py.
+from tests._vd_loader import install_meadowlark_finder  # noqa: E402  (stdlib-only module)
+
+install_meadowlark_finder()
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType

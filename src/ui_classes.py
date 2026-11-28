@@ -8,7 +8,6 @@ DropLabel is a QLabel subclass that accepts dropped URLs, emits a signal when UR
 dropped, and provides visual feedback.
 """
 
-from os import startfile
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.desktop_open import open_local_path
 from src.logging_utils import log_exception
 from src.playlist_utils import write_template_playlist_file
 from src.settings_dialog import get_setting
@@ -261,6 +261,6 @@ class PlaylistButton(QPushButton):
                         "Failed to create template playlist file on right-click",
                     )
                     return
-            startfile(self.playlist_path)  # noqa: S606  (os.startfile, no shell/subprocess)
+            open_local_path(self.playlist_path)
         else:
             super().mousePressEvent(event)
