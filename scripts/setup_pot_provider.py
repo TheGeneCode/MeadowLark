@@ -40,13 +40,15 @@ from pathlib import Path
 # vendor/bgutil-pot-provider/server, relative to this script (scripts/..).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _VENDOR_SERVER_DIR = _REPO_ROOT / "vendor" / "bgutil-pot-provider" / "server"
-_VENV_DENO = _REPO_ROOT / ".venv" / "Scripts" / "deno.exe"
 
 # Run from the repo root (`uv run python scripts/setup_pot_provider.py`), so `src.*`
 # already resolves; make it work regardless of the caller's cwd.
 sys.path.insert(0, str(_REPO_ROOT))
 
+from src.config import DENO_EXE_NAME, VENV_BIN_DIRNAME  # noqa: E402
 from src.pot_provider import warm_deno_cache  # noqa: E402
+
+_VENV_DENO = _REPO_ROOT / ".venv" / VENV_BIN_DIRNAME / DENO_EXE_NAME
 
 
 def resolve_server_dir() -> Path:
@@ -58,7 +60,8 @@ def resolve_deno() -> str | None:
     """
     Locate the Deno executable.
 
-    Prefers the repo-local ``.venv/Scripts/deno.exe`` (the pinned runtime), then
+    Prefers the repo-local ``.venv`` Deno (``Scripts/deno.exe`` on Windows, ``bin/deno``
+    elsewhere; the pinned runtime), then
     falls back to a ``deno`` on ``PATH``. Returns the resolved path, or ``None``
     when no Deno can be found.
     """
@@ -117,7 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if deno is None:
             print(
-                "error: could not locate Deno. Expected .venv/Scripts/deno.exe or a "
+                "error: could not locate Deno. "
+                f"Expected .venv/{VENV_BIN_DIRNAME}/{DENO_EXE_NAME} or a "
                 "'deno' on PATH. Run 'uv sync' first.",
                 file=sys.stderr,
             )

@@ -430,7 +430,9 @@ class QYTQueue(QThread):
         Emits progress and completion messages, and signals when the queue becomes
         empty. Keeps the system awake during execution using a wake lock.
         """
-        with keep.running():
+        # Explicit: WSL2/CI/headless Linux have no session bus; warn and keep downloading,
+        # never raise out of the worker.
+        with keep.running(on_fail="warn"):
             while True:
                 item = self.downloadQueue.get()
                 self._await_deno_warm()

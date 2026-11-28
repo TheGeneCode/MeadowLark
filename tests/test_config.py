@@ -1,10 +1,15 @@
 """Tests for the config module covering path resolution and environment overrides."""
 
+import importlib
 import os
+import sys
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from src import config
+from src.user_dirs import default_podcast_dir, default_video_dir
 
 
 class TestPathResolution:
@@ -82,7 +87,7 @@ class TestPathResolution:
             import importlib
 
             importlib.reload(config)
-            assert ".venv" in str(config.VENV_SCRIPTS_DIR)
+            assert Path(".venv") / config.VENV_BIN_DIRNAME == config.VENV_SCRIPTS_DIR
 
 
 class TestTimeoutConfiguration:
@@ -640,3 +645,62 @@ class TestAlwaysOnTopConfiguration:
         # bool(None) must be False — this is the coercion PlaylistDialog relies on
         # when _init_runtime_settings() has not been called before PlaylistDialog is constructed.
         assert not bool(None)
+
+
+class TestPlatformNames:
+    """Pure os.name-keyed helpers for the venv bin dir and Deno file name."""
+
+    @pytest.mark.parametrize(("os_name", "expected"), [("nt", "Scripts"), ("posix", "bin")])
+    def test_venv_bin_dirname(self, os_name: str, expected: str) -> None:
+        """Windows uses Scripts; everything else uses bin."""
+        assert config.venv_bin_dirname(os_name) == expected
+
+    @pytest.mark.parametrize(("os_name", "expected"), [("nt", "deno.exe"), ("posix", "deno")])
+    def test_deno_exe_name(self, os_name: str, expected: str) -> None:
+        """Windows uses deno.exe; everything else uses deno."""
+        assert config.deno_exe_name(os_name) == expected
+
+
+class TestVenvAndDefaults:
+    """Reload-driven checks of VENV_SCRIPTS_DIR, DENO_* and media defaults."""
+
+    def test_venv_scripts_dir_env_override_wins(self, tmp_path: Path) -> None:
+        """VID_DL_VENV_SCRIPTS beats the default; DENO_EXECUTABLE needs the file to exist."""
+        try:
+            with mock.patch.dict(os.environ, {"VID_DL_VENV_SCRIPTS": str(tmp_path)}):
+                importlib.reload(config)
+                assert tmp_path == config.VENV_SCRIPTS_DIR
+                assert tmp_path.resolve() / config.DENO_EXE_NAME == config.DENO_EXPECTED_PATH
+                assert config.DENO_EXECUTABLE is None
+                (tmp_path / config.DENO_EXE_NAME).touch()
+                importlib.reload(config)
+                assert config.DENO_EXPECTED_PATH == config.DENO_EXECUTABLE
+        finally:
+            importlib.reload(config)
+
+    def test_frozen_uses_meipass(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A frozen build takes the venv dir from sys._MEIPASS."""
+        try:
+            with monkeypatch.context() as mp:
+                mp.setattr(sys, "frozen", True, raising=False)
+                mp.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+                importlib.reload(config)
+                assert tmp_path == config.VENV_SCRIPTS_DIR
+        finally:
+            importlib.reload(config)
+
+    def test_video_default_follows_user_dirs(self) -> None:
+        """Without env overrides the media dirs come from src.user_dirs."""
+        try:
+            with mock.patch.dict(os.environ):
+                os.environ.pop("VID_DL_VIDEO_STORAGE_DIR", None)
+                os.environ.pop("VID_DL_PODCAST_MISC_OUTPUT_DIR", None)
+                importlib.reload(config)
+                assert default_video_dir() == config.VIDEO_STORAGE_DIR
+                assert default_podcast_dir() == config.PODCAST_MISC_OUTPUT_DIR
+        finally:
+            importlib.reload(config)

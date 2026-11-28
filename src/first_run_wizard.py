@@ -1,7 +1,5 @@
 """First-run wizard that collects required folder paths and writes them to AppData."""
 
-from pathlib import Path
-
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -15,6 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.app_env import APPDATA_DIR, USER_ENV_PATH
+from src.user_dirs import default_podcast_dir, default_video_dir
 
 _APPDATA_DIR = APPDATA_DIR
 _USER_ENV = USER_ENV_PATH
@@ -29,8 +28,8 @@ class FirstRunWizard(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Welcome — MeadowLark Setup")
         self.setMinimumWidth(500)
-        self._video_dir = str(Path.home() / "Videos")
-        self._podcast_dir = str(Path.home() / "Music" / "Podcasts")
+        self._video_dir = str(default_video_dir())
+        self._podcast_dir = str(default_podcast_dir())
         self._setup_ui()
 
     def _setup_ui(self) -> None:

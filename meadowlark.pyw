@@ -69,12 +69,13 @@ from src import qyt
 from src.config import (
     ALWAYS_ON_TOP,
     ARCHIVE_PATH,
+    DENO_EXECUTABLE,
+    DENO_EXPECTED_PATH,
     LABEL_READY_TEXT,
     LIVE_QUEUE_CHECK_INTERVAL_MINUTES,
     LIVE_QUEUE_FILE,
     PENDING_QUEUE_FILE,
     PODCAST_AUTO_CHECK,
-    VENV_SCRIPTS_DIR,
     VIDEO_STORAGE_DIR,
 )
 from src.dict_utils import merge_dicts_recursive
@@ -675,12 +676,11 @@ if __name__ == "__main__":
             "FFmpeg is not installed or not on PATH.\nAudio and podcast downloads will fail.",
         )
 
-    deno_exe = Path(VENV_SCRIPTS_DIR) / "deno.exe"
-    if not deno_exe.exists():
+    if DENO_EXECUTABLE is None:
         if getattr(sys, "frozen", False):
-            _deno_msg = f"Deno not found at {deno_exe}.\nYouTube downloads may fail."
+            _deno_msg = f"Deno not found at {DENO_EXPECTED_PATH}.\nYouTube downloads may fail."
         else:
-            _deno_msg = f"Deno not found at {deno_exe}.\nRun `uv sync` to install it."
+            _deno_msg = f"Deno not found at {DENO_EXPECTED_PATH}.\nRun `uv sync` to install it."
         QMessageBox.warning(None, "Deno not found", _deno_msg)
 
     _pot = check_pot_provider()

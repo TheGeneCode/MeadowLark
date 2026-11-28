@@ -51,6 +51,7 @@ import pytest
 
 import src.settings_dialog as sd
 from src import config, logging_utils
+from src.config import DENO_EXE_NAME
 from src.ydl_options import JS_RUNTIMES_CONFIG, resolve_cookiefile
 
 # Threads in the race test are handed off promptly; a genuine deadlock/regression
@@ -350,7 +351,7 @@ class TestJsRuntimesConfig:
         if path is None:
             pytest.skip("bundled deno.exe not installed in this environment")
         assert Path(path).is_absolute()
-        assert Path(path).name == "deno.exe"
+        assert Path(path).name == DENO_EXE_NAME
 
     def test_path_omitted_when_binary_missing(self) -> None:
         """Without the binary, omit ``path`` so yt-dlp falls back to PATH search."""

@@ -20,6 +20,7 @@ from .resolutions import (
     parse_enabled_heights,
     playlist_file_key,
 )
+from .user_dirs import default_podcast_dir, default_video_dir
 
 # Every constant below reads os.environ once, at import; .env must be loaded first.
 load_app_env()
@@ -71,6 +72,8 @@ def _resolve_path(env_var: str, default: str | Path) -> Path:
 
 
 # Log files
+# CWD-relative on purpose: fine under `uv run` from the repo root. A Finder-launched frozen
+# .app has CWD "/" (read-only) -- roadmap Item C owns that fix (see its Notes).
 ERROR_LOG_PATH: Final[Path] = _resolve_path("VID_DL_ERROR_LOG", "error_log.txt")
 HISTORY_LOG_PATH: Final[Path] = _resolve_path("VID_DL_HISTORY_LOG", "history_log.txt")
 
@@ -144,24 +147,38 @@ ARCHIVE_PATH: Final[Path] = _resolve_path(
 )
 PODCAST_MISC_OUTPUT_DIR: Final[Path] = _resolve_path(
     "VID_DL_PODCAST_MISC_OUTPUT_DIR",
-    Path.home() / "Music" / "Podcasts",
+    default_podcast_dir(),
 )
 VIDEO_STORAGE_DIR: Final[Path] = _resolve_path(
     "VID_DL_VIDEO_STORAGE_DIR",
-    Path.home() / "Videos",
+    default_video_dir(),
 )
 
+
 # JavaScript runtime configuration
+def venv_bin_dirname(os_name: str = os.name) -> str:
+    """Return the venv executables dir name: "Scripts" on Windows, "bin" elsewhere."""
+    return "Scripts" if os_name == "nt" else "bin"
+
+
+def deno_exe_name(os_name: str = os.name) -> str:
+    """Return the Deno executable file name for *os_name*."""
+    return "deno.exe" if os_name == "nt" else "deno"
+
+
+VENV_BIN_DIRNAME: Final[str] = venv_bin_dirname()
+DENO_EXE_NAME: Final[str] = deno_exe_name()
+
 VENV_SCRIPTS_DIR: Final[Path] = (
     Path(sys._MEIPASS)  # type: ignore[attr-defined]
     if getattr(sys, "frozen", False)
-    else _resolve_path("VID_DL_VENV_SCRIPTS", ".venv/Scripts")
+    else _resolve_path("VID_DL_VENV_SCRIPTS", Path(".venv") / VENV_BIN_DIRNAME)
 )
 
 # Make the bundled Deno runtime discoverable on PATH. The yt-dlp PO-token
 # provider (bgutil, script mode) locates node/deno via PATH, not via yt-dlp's
 # js_runtimes. When the app is launched with pythonw.exe WITHOUT activating the
-# venv, .venv/Scripts is not on PATH, so the provider silently becomes
+# venv, the venv bin dir is not on PATH, so the provider silently becomes
 # unavailable and 1080p downloads regress to HTTP 403 (see YOUTUBE_PLAYER_CLIENTS
 # below). Prepend the (absolute) scripts dir once, only if it really exists.
 _scripts_abs = str(VENV_SCRIPTS_DIR.resolve())
@@ -169,12 +186,13 @@ if VENV_SCRIPTS_DIR.exists() and _scripts_abs not in os.environ.get("PATH", "").
     os.environ["PATH"] = _scripts_abs + os.pathsep + os.environ.get("PATH", "")
 
 # Absolute path to the bundled Deno executable, or None when it is not there.
-# VENV_SCRIPTS_DIR defaults to the *relative* ".venv/Scripts", so any consumer
+# VENV_SCRIPTS_DIR defaults to the *relative* venv bin dir, so any consumer
 # that hands that path to a subprocess only works while the process CWD happens
 # to be the repo root -- which it is under `uv run`, but not under a pythonw
 # shortcut. Resolve it once here so every consumer gets an absolute path.
-_deno_exe = VENV_SCRIPTS_DIR.resolve() / "deno.exe"
-DENO_EXECUTABLE: Final[Path | None] = _deno_exe if _deno_exe.is_file() else None
+# Where the bundled Deno must be (absolute); DENO_EXECUTABLE is that path only if it exists.
+DENO_EXPECTED_PATH: Final[Path] = VENV_SCRIPTS_DIR.resolve() / DENO_EXE_NAME
+DENO_EXECUTABLE: Final[Path | None] = DENO_EXPECTED_PATH if DENO_EXPECTED_PATH.is_file() else None
 
 # ============================================================================
 # yt-dlp extractor behavior

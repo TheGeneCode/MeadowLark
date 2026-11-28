@@ -1,12 +1,14 @@
 """Unit tests for src.qyt module classes and functionality."""
 
 import subprocess
+import sys
 from pathlib import Path
 from queue import Queue
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PyQt6.QtCore import QObject
+from wakepy import ActivationWarning, keep
 
 from src.config import HISTORY_LOG_PATH
 from src.qyt import HistoryHook, HistoryLogger, QHook, QLogger, QYTQueue, parse_history_log
@@ -660,3 +662,13 @@ class TestQYTQueue:
             "Unable to communicate with SponsorBlock API",
         )
         assert success is False
+
+
+def test_keep_running_degrades_when_no_method_works() -> None:
+    """Wakepy with only a wrong-platform method warns and runs the body; it never raises."""
+    method = "caffeinate" if sys.platform != "darwin" else "SetThreadExecutionState"
+    ran = False
+    with pytest.warns(ActivationWarning), keep.running(on_fail="warn", methods=[method]) as mode:
+        ran = True
+    assert ran
+    assert mode.active is False

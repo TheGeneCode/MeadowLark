@@ -6,9 +6,10 @@
 # ruff: noqa: E501
 
 import contextlib
+import shutil
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import ClassVar
 
@@ -36,13 +37,22 @@ from src.ydl_utils import extract_playlist_info
 _PODCAST_STATUS_DEFAULT_SIZE = (900, 500)
 
 
+def brave_executables(paths: Iterable[str], commands: Iterable[str]) -> list[str]:
+    """Return existing Brave binaries: known install paths first, then PATH hits, deduped in order."""
+    found = [p for p in paths if Path(p).exists()]
+    found += [hit for cmd in commands if (hit := shutil.which(cmd))]
+    return list(dict.fromkeys(found))
+
+
 class PodcastStatusMixin(WindowState):
     """Podcast Status dialog of the main window."""
 
     _BRAVE_PATHS: ClassVar[list[str]] = [
         r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
         r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     ]
+    _BRAVE_COMMANDS: ClassVar[tuple[str, ...]] = ("brave-browser", "brave")
 
     # Cache TTL: 6 hours
     CACHE_TTL_SECONDS = 6 * 60 * 60
@@ -290,15 +300,14 @@ class PodcastStatusMixin(WindowState):
                 exc,
                 "Failed to get Brave controller via webbrowser.get",
             )
-        for p in self._BRAVE_PATHS:
-            if Path(p).exists():
-                webbrowser.register(
-                    "windows-brave",
-                    None,
-                    webbrowser.BackgroundBrowser(p),
-                )
-                with contextlib.suppress(webbrowser.Error, OSError):
-                    return webbrowser.get("windows-brave")
+        for p in brave_executables(self._BRAVE_PATHS, self._BRAVE_COMMANDS):
+            webbrowser.register(
+                "brave-fallback",
+                None,
+                webbrowser.BackgroundBrowser(p),
+            )
+            with contextlib.suppress(webbrowser.Error, OSError):
+                return webbrowser.get("brave-fallback")
         return None
 
     def _open_url_in_browser(self, latest_url: str, label: str | None = None) -> None:
