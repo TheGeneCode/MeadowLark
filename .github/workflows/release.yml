@@ -2,11 +2,12 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
-  # Dry run: builds and smoke-tests both platforms from the branch it is run on. The attest and
-  # publish steps are `if: github.event_name == 'push'`, so nothing is ever released from here.
+  # Dry run: builds and smoke-tests both platforms from the branch it is run on. The attest steps
+  # and the publish job are `if: github.event_name == 'push'`, so nothing is ever released from here.
   workflow_dispatch:
 
-# Least privilege by default; only the build job widens it.
+# Least privilege by default; build jobs add only attestation rights, and only publish gets
+# contents: write.
 permissions:
   contents: read
 
@@ -22,7 +23,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     permissions:
-      contents: write      # create the GitHub Release and upload assets
+      contents: read
       id-token: write      # OIDC token for attest-build-provenance
       attestations: write  # store the provenance attestation
     env:
@@ -74,7 +75,8 @@ jobs:
             /DAppVersion=$env:VERSION `
             installer\setup.iss
 
-      - name: Write checksum and release notes
+      # Release notes are written in publish, which sees both builds' checksums.
+      - name: Write checksum
         shell: pwsh
         run: |
           $exe = "MeadowLark-Setup-$env:VERSION.exe"
@@ -82,40 +84,21 @@ jobs:
           # sha256sum-compatible line: "<hash>  <filename>"
           "$hash  $exe" | Out-File -FilePath "installer_output\$exe.sha256" -Encoding ascii -NoNewline
 
-          $prev = git describe --tags --abbrev=0 "$env:RELEASE_TAG^" 2>$null
-          if ($LASTEXITCODE -ne 0) { $prev = $null; $global:LASTEXITCODE = 0 }
-          $range = if ($prev) { "$prev..$env:RELEASE_TAG" } else { $env:RELEASE_TAG }
-          $changes = git log --no-merges --pretty=format:'- %s (%h)' $range
-
-          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
-          $lines = @("## Changes", "") + $changes + @(
-            "",
-            "## Verify your download",
-            "",
-            "SHA256 of ``$exe``:",
-            "",
-            "``$hash``",
-            "",
-            "- PowerShell: ``Get-FileHash .\$exe`` and compare **Hash** with the value above.",
-            "- Build provenance (GitHub CLI): ``gh attestation verify $exe --repo $env:GITHUB_REPOSITORY``"
-          )
-          if ($prev) { $lines += @("", "**Full Changelog**: $repo/compare/$prev...$env:RELEASE_TAG") }
-          $lines -join "`n" | Out-File -FilePath release_notes.md -Encoding utf8
-
       - name: Attest build provenance
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: installer_output/MeadowLark-Setup-*.exe
 
-      - name: Create GitHub Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          body_path: release_notes.md
-          files: |
+          name: windows-release
+          path: |
             installer_output/MeadowLark-Setup-*.exe
             installer_output/MeadowLark-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
 
   # Experimental, unsigned Apple Silicon .app (roadmap Item C). Nobody on the project owns a Mac,
   # so everything is proven here: log lines, the self-test JSON, a screenshot, the app's log.
@@ -125,6 +108,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      id-token: write      # OIDC token for attest-build-provenance
+      attestations: write  # store the provenance attestation
     env:
       RELEASE_TAG: ${{ github.ref_name }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -193,6 +178,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Attest build provenance
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release_output/MeadowLark-macOS-*.zip
+
       - name: Upload release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -202,3 +193,107 @@ jobs:
             release_output/MeadowLark-macOS-*.zip.sha256
           if-no-files-found: error
           retention-days: 14
+
+  # One Release from both builds, so the notes carry every checksum and two jobs never race to
+  # create it. The macOS build is experimental: its failure must not hold back the Windows release.
+  publish:
+    needs: [build, build-macos]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # create the GitHub Release and upload assets
+    env:
+      # Expressions are expanded here, never inside run: scripts (script-injection hygiene).
+      RELEASE_TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.build.outputs.version }}
+      MACOS_RESULT: ${{ needs.build-macos.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # release notes need the previous tag
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: release_assets
+
+      - name: Download macOS app (experimental)
+        if: needs.build-macos.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-release
+          path: release_assets
+
+      # Hashes come from the .sha256 files the build jobs wrote next to the bytes they attested.
+      - name: Write release notes
+        shell: pwsh
+        run: |
+          function Read-Sha256File([string]$path) {
+            if (-not (Test-Path $path)) { throw "Checksum file missing: $path" }
+            $field = ((Get-Content -Raw $path).Trim() -split '\s+')[0]
+            if ($field -cnotmatch '^[0-9a-f]{64}$') { throw "Not a lowercase 64-hex SHA256 in $path, got '$field'" }
+            return $field
+          }
+
+          $exe = "MeadowLark-Setup-$env:VERSION.exe"
+          $exeHash = Read-Sha256File "release_assets/$exe.sha256"
+
+          $zip = "MeadowLark-macOS-$env:VERSION.zip"
+          $hasMac = Test-Path "release_assets/$zip"
+          if ($hasMac) {
+            $zipHash = Read-Sha256File "release_assets/$zip.sha256"
+          } else {
+            Write-Host "::warning::macOS build result: $env:MACOS_RESULT -- releasing Windows only"
+          }
+
+          $prev = git describe --tags --abbrev=0 "$env:RELEASE_TAG^" 2>$null
+          if ($LASTEXITCODE -ne 0) { $prev = $null; $global:LASTEXITCODE = 0 }
+          $range = if ($prev) { "$prev..$env:RELEASE_TAG" } else { $env:RELEASE_TAG }
+          $changes = git log --no-merges --pretty=format:'- %s (%h)' $range
+
+          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $lines = @("## Changes", "") + $changes + @(
+            "",
+            "## Downloads",
+            "",
+            "- **Windows 10/11**: ``$exe`` (installer)"
+          )
+          if ($hasMac) {
+            $lines += "- **macOS, Apple Silicon (experimental, unsigned)**: ``$zip`` -- first launch needs one extra step; see the README section `"macOS (experimental, unsigned)`"."
+          }
+          $lines += @(
+            "",
+            "## Verify your download",
+            "",
+            "SHA256 of ``$exe``:",
+            "",
+            "``$exeHash``",
+            "",
+            "- PowerShell: ``Get-FileHash .\$exe`` and compare **Hash** with the value above.",
+            "- Build provenance (GitHub CLI): ``gh attestation verify $exe --repo $env:GITHUB_REPOSITORY``"
+          )
+          if ($hasMac) {
+            $lines += @(
+              "",
+              "SHA256 of ``$zip``:",
+              "",
+              "``$zipHash``",
+              "",
+              "- macOS Terminal: ``shasum -a 256 $zip`` and compare with the value above.",
+              "- Build provenance (GitHub CLI): ``gh attestation verify $zip --repo $env:GITHUB_REPOSITORY``"
+            )
+          }
+          if ($prev) { $lines += @("", "**Full Changelog**: $repo/compare/$prev...$env:RELEASE_TAG") }
+          $lines -join "`n" | Out-File -FilePath release_notes.md -Encoding utf8
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          body_path: release_notes.md
+          files: |
+            release_assets/MeadowLark-Setup-*.exe
+            release_assets/MeadowLark-Setup-*.exe.sha256
+            release_assets/MeadowLark-macOS-*.zip
+            release_assets/MeadowLark-macOS-*.zip.sha256

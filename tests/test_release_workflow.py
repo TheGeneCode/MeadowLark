@@ -225,8 +225,9 @@ def test_release_publishes_checksum_and_attestation() -> None:
 
 def test_release_windows_asset_names_match_updater_constant() -> None:
     text = _RELEASE.read_text(encoding="utf-8")
-    assert f"installer_output/{WINDOWS_INSTALLER.glob}" in text
-    assert f"installer_output/{WINDOWS_INSTALLER.glob}.sha256" in text
+    for folder in ("installer_output", "release_assets"):
+        assert f"{folder}/{WINDOWS_INSTALLER.glob}" in text
+        assert f"{folder}/{WINDOWS_INSTALLER.glob}.sha256" in text
     assert f'"{WINDOWS_INSTALLER.prefix}$env:VERSION{WINDOWS_INSTALLER.suffix}"' in text
 
 
@@ -239,7 +240,7 @@ def test_every_published_platform_has_an_updater_asset() -> None:
     """
     A published asset prefix must appear in release.yml as the updater's full glob.
 
-    Item C: assert MACOS_APP_ZIP.glob and its .sha256 are uploaded.
+    The macOS assertions live in the dedicated publish tests below.
     """
     text = _RELEASE.read_text(encoding="utf-8")
     for asset in PLATFORM_ASSETS.values():
@@ -389,7 +390,10 @@ def test_dispatch_dry_run_never_publishes() -> None:
         )
     ]
     assert publishing, "no publishing steps found; the guard went stale"
-    assert all(s.get("if") == "github.event_name == 'push'" for s in publishing)
+    attests = [s for s in publishing if s["uses"].startswith("actions/attest-build-provenance@")]
+    assert attests, "no attest steps found; the guard went stale"
+    assert all(s.get("if") == "github.event_name == 'push'" for s in attests)
+    assert "github.event_name == 'push'" in str(release["jobs"]["publish"]["if"])
 
 
 def test_spec_has_no_hardcoded_venv_layout() -> None:
@@ -414,3 +418,111 @@ def test_spec_bundles_macos_app() -> None:
     assert isinstance(ident, ast.Constant)
     assert isinstance(ident.value, str)
     assert ident.value
+
+
+def _publish() -> dict[str, Any]:
+    return _release_job("publish")
+
+
+def _uses_step(job_def: dict[str, Any], prefix: str) -> dict[str, Any]:
+    (found,) = [s for s in steps(job_def) if str(s.get("uses", "")).startswith(prefix)]
+    return found
+
+
+def _release_files() -> str:
+    return str(_uses_step(_publish(), "softprops/action-gh-release@")["with"]["files"])
+
+
+def test_publish_needs_both_builds_and_runs_only_on_tag_push() -> None:
+    publish = _publish()
+    assert publish["needs"] == ["build", "build-macos"]
+    assert "github.event_name == 'push'" in publish["if"]
+    assert "!cancelled()" in publish["if"]
+
+
+def test_publish_not_blocked_by_macos_failure() -> None:
+    condition = _publish()["if"]
+    assert "needs.build.result == 'success'" in condition
+    assert "needs.build-macos.result" not in condition
+
+
+def test_macos_download_is_conditional() -> None:
+    (download,) = [
+        s
+        for s in steps(_publish())
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+        and s["with"]["name"] == "macos-release"
+    ]
+    assert download["if"] == "needs.build-macos.result == 'success'"
+
+
+def test_release_uploads_macos_zip_and_checksum() -> None:
+    files = _release_files()
+    assert f"release_assets/{MACOS_APP_ZIP.glob}" in files
+    assert f"release_assets/{MACOS_APP_ZIP.glob}.sha256" in files
+
+
+def test_release_uploads_windows_installer_and_checksum() -> None:
+    files = _release_files()
+    assert f"release_assets/{WINDOWS_INSTALLER.glob}" in files
+    assert f"release_assets/{WINDOWS_INSTALLER.glob}.sha256" in files
+
+
+def test_macos_zip_is_attested() -> None:
+    attest = _uses_step(_release_job("build-macos"), "actions/attest-build-provenance@")
+    assert attest["with"]["subject-path"] == f"release_output/{MACOS_APP_ZIP.glob}"
+    assert attest["if"] == "github.event_name == 'push'"
+
+
+def test_only_publish_has_contents_write() -> None:
+    release = load_workflow("release.yml")
+    for name, job_def in release["jobs"].items():
+        perms = job_def.get("permissions") or {}
+        if name == "publish":
+            assert perms.get("contents") == "write"
+        else:
+            assert perms.get("contents", "read") != "write", name
+    for name in ("build", "build-macos"):
+        perms = job(release, name)["permissions"]
+        assert perms["id-token"] == "write", name
+        assert perms["attestations"] == "write", name
+
+
+def test_single_release_creation() -> None:
+    release = load_workflow("release.yml")
+    creators = [
+        name
+        for name, job_def in release["jobs"].items()
+        for s in job_def.get("steps", [])
+        if str(s.get("uses", "")).startswith("softprops/action-gh-release@")
+    ]
+    assert creators == ["publish"]
+
+
+def test_release_notes_label_macos_experimental_unsigned() -> None:
+    text = run_text(_publish())
+    assert "experimental, unsigned" in text
+    assert MACOS_APP_ZIP.filename("$env:VERSION") in text
+    assert "shasum -a 256" in text
+
+
+def test_publish_checkout_fetches_full_history() -> None:
+    checkout = _uses_step(_publish(), "actions/checkout@")
+    assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_publish_downloads_the_artifacts_the_builds_upload() -> None:
+    release = load_workflow("release.yml")
+
+    def names(job_name: str, prefix: str) -> set[str]:
+        return {
+            s["with"]["name"]
+            for s in steps(job(release, job_name))
+            if str(s.get("uses", "")).startswith(prefix) and s["with"]["name"].endswith("-release")
+        }
+
+    uploaded = names("build", "actions/upload-artifact@") | names(
+        "build-macos",
+        "actions/upload-artifact@",
+    )
+    assert uploaded == names("publish", "actions/download-artifact@")

@@ -19,6 +19,7 @@ A simple desktop app for downloading videos, playlists, and podcasts from YouTub
 - [What MeadowLark Does](#what-meadowlark-does)
 - [Features at a Glance](#features-at-a-glance)
 - [Installation](#installation)
+  - [macOS (experimental, unsigned)](#macos-experimental-unsigned)
 - [First Launch](#first-launch)
 - [How to Use](#how-to-use)
   - [Downloading a Single Video or Audio File](#downloading-a-single-video-or-audio-file)
@@ -73,7 +74,7 @@ It also handles:
 
 ## Installation
 
-> **Windows 10/11 only.**
+> **Windows 10/11 is the supported build.** An experimental, unsigned Apple Silicon build is described [below](#macos-experimental-unsigned).
 
 1. Go to the [Releases page](https://github.com/TheGeneCode/MeadowLark/releases) and download `MeadowLark-Setup-{version}.exe`.
 2. Double-click the installer and follow the wizard. You can optionally create a desktop shortcut during setup.
@@ -86,6 +87,15 @@ It also handles:
 > With the [GitHub CLI](https://cli.github.com/) you can also confirm it was built by this repo's
 > release workflow: `gh attestation verify MeadowLark-Setup-{version}.exe --repo TheGeneCode/MeadowLark`.
 
+### macOS (experimental, unsigned)
+
+- Apple Silicon (M1 or later) only. Built and smoke-tested on GitHub's macOS runners, but not yet tried on a real Mac. Report problems in an issue.
+- Download `MeadowLark-macOS-{version}.zip` from the Releases page, double-click to unzip, and move `MeadowLark.app` to Applications.
+- Install FFmpeg first: `brew install ffmpeg` ([Homebrew](https://brew.sh)). MeadowLark finds it in `/opt/homebrew/bin` or `/usr/local/bin` even when started from Finder.
+- **First launch on macOS 15 (Sequoia) or later:** the app is not notarized, so the first open is blocked. Open **System Settings → Privacy & Security**, scroll to the message about MeadowLark, click **Open Anyway**, and confirm. Right-click → Open no longer bypasses this on macOS 15. The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/MeadowLark.app`.
+- Settings, logs and lists live in `~/Library/Application Support/MeadowLark` (`.env`, `error_log.txt`, `history_log.txt`, `resources/`). Default download folders are `~/Movies` and `~/Music/Podcasts`.
+- Verify: `shasum -a 256 MeadowLark-macOS-{version}.zip` against the release notes, and `gh attestation verify MeadowLark-macOS-{version}.zip --repo TheGeneCode/MeadowLark`.
+
 ---
 
 ## First Launch
@@ -95,7 +105,7 @@ The first time you open MeadowLark, a short setup wizard appears and asks two qu
 1. **Where should videos be saved?** — defaults to your `Videos` folder.
 2. **Where should podcast episodes be saved?** — defaults to `Music\Podcasts`.
 
-Pick your folders and click **OK**. The app remembers these choices in `AppData\Roaming\MeadowLark` and you won't be asked again. You can change them any time in **Settings → Downloads**.
+Pick your folders and click **OK**. The app remembers these choices in `AppData\Roaming\MeadowLark` (macOS: `~/Library/Application Support/MeadowLark`) and you won't be asked again. You can change them any time in **Settings → Downloads**.
 
 ---
 
@@ -334,7 +344,7 @@ The app polls automatically every `VID_DL_LIVE_QUEUE_CHECK_INTERVAL_MINUTES` min
 
 ## Updates
 
-MeadowLark checks GitHub for new releases once a week at startup. When an update is found, a dialog appears with a download link.
+MeadowLark checks GitHub for new releases once a week at startup. When an update is found, a dialog appears with a download link. On Windows it offers the installer; on macOS it offers the `MeadowLark-macOS-*.zip`.
 
 To check manually: **Settings → About → Check for Updates**.
 
@@ -364,6 +374,7 @@ uv run python meadowlark.pyw
 
 ### Linux and macOS (experimental, from source)
 
+- On a Mac and don't want a source setup? Use the prebuilt app: [macOS (experimental, unsigned)](#macos-experimental-unsigned).
 - Run with `uv run python meadowlark.pyw`.
 - FFmpeg from the package manager: `apt install ffmpeg` / `brew install ffmpeg`.
 - On Linux, Qt needs `libegl1 libxkbcommon0 libxcb-cursor0 libgl1 libdbus-1-3`.
