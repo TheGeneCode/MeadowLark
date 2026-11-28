@@ -12,7 +12,8 @@ from typing import Final
 # Import yt-dlp exceptions for consistent error handling
 from yt_dlp.utils import DownloadError, ExtractorError, MaxDownloadsReached
 
-from .app_env import load_app_env
+from .app_env import APPDATA_DIR, load_app_env
+from .platform_runtime import add_homebrew_to_path, is_frozen_macos, runtime_state_root
 from .resolutions import (
     button_label_key,
     drop_label_key,
@@ -71,14 +72,17 @@ def _resolve_path(env_var: str, default: str | Path) -> Path:
     return Path(default)
 
 
-# Log files
-# CWD-relative on purpose: fine under `uv run` from the repo root. A Finder-launched frozen
-# .app has CWD "/" (read-only) -- roadmap Item C owns that fix (see its Notes).
-ERROR_LOG_PATH: Final[Path] = _resolve_path("VID_DL_ERROR_LOG", "error_log.txt")
-HISTORY_LOG_PATH: Final[Path] = _resolve_path("VID_DL_HISTORY_LOG", "history_log.txt")
+# Frozen macOS: Finder starts the .app with CWD "/" (read-only) and the bundle itself is read-only,
+# so runtime state lives under Application Support. Everywhere else this is Path() -- CWD-relative,
+# exactly the historical defaults (Path() / "x" == Path("x")).
+_STATE_ROOT: Final[Path] = runtime_state_root(APPDATA_DIR)
+
+# Log files (anchored on _STATE_ROOT; see above)
+ERROR_LOG_PATH: Final[Path] = _resolve_path("VID_DL_ERROR_LOG", _STATE_ROOT / "error_log.txt")
+HISTORY_LOG_PATH: Final[Path] = _resolve_path("VID_DL_HISTORY_LOG", _STATE_ROOT / "history_log.txt")
 
 # Resource directories and files
-RESOURCES_DIR: Final[Path] = _resolve_path("VID_DL_RESOURCES_DIR", "resources")
+RESOURCES_DIR: Final[Path] = _resolve_path("VID_DL_RESOURCES_DIR", _STATE_ROOT / "resources")
 COOKIES_FILE: Final[Path] = _resolve_path("VID_DL_COOKIES_FILE", RESOURCES_DIR / "cookies.txt")
 LIVE_QUEUE_FILE: Final[Path] = RESOURCES_DIR / "live_queue.txt"
 FAILED_DOWNLOADS_FILE: Final[Path] = RESOURCES_DIR / "failed_downloads.json"
@@ -141,9 +145,13 @@ def button_label_for_height(height: int) -> str:
 
 
 # External storage paths
+# Windows frozen keeps the _MEIPASS-relative default (unchanged, so existing installs keep
+# their archive). On frozen macOS it lives in RESOURCES_DIR, so VID_DL_RESOURCES_DIR moves it.
 ARCHIVE_PATH: Final[Path] = _resolve_path(
     "VID_DL_ARCHIVE_PATH",
-    Path(__file__).parent.parent / "resources" / "archive.txt",
+    RESOURCES_DIR / "archive.txt"
+    if is_frozen_macos()
+    else Path(__file__).parent.parent / "resources" / "archive.txt",
 )
 PODCAST_MISC_OUTPUT_DIR: Final[Path] = _resolve_path(
     "VID_DL_PODCAST_MISC_OUTPUT_DIR",
@@ -184,6 +192,8 @@ VENV_SCRIPTS_DIR: Final[Path] = (
 _scripts_abs = str(VENV_SCRIPTS_DIR.resolve())
 if VENV_SCRIPTS_DIR.exists() and _scripts_abs not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = _scripts_abs + os.pathsep + os.environ.get("PATH", "")
+# Frozen macOS only; appended so the bundled Deno and an explicit user PATH still win.
+add_homebrew_to_path()
 
 # Absolute path to the bundled Deno executable, or None when it is not there.
 # VENV_SCRIPTS_DIR defaults to the *relative* venv bin dir, so any consumer

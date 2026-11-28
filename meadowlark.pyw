@@ -76,6 +76,7 @@ from src.config import (
     LIVE_QUEUE_FILE,
     PENDING_QUEUE_FILE,
     PODCAST_AUTO_CHECK,
+    RESOURCES_DIR,
     VIDEO_STORAGE_DIR,
 )
 from src.dict_utils import merge_dicts_recursive
@@ -88,6 +89,7 @@ from src.pending_downloads_dialog import PendingDownloadsDialog
 from src.pending_queue import (
     migrate_legacy_live_queue,
 )
+from src.platform_runtime import ffmpeg_missing_message, is_frozen_macos
 from src.playlist_utils import (
     detect_site_from_urls,
     labels_by_playlist_id,
@@ -102,6 +104,7 @@ from src.progress_smoothing import ProgressSmoother
 from src.resolutions import (
     height_from_source,
 )
+from src.self_test import run_self_test, self_test_output_path
 from src.settings_dialog import (
     SettingsDialog,
     _init_runtime_settings,
@@ -649,6 +652,12 @@ class MyWindow(
 
 if __name__ == "__main__":
     init_app_logging()  # first: anything logged before this goes to stderr, not error_log.txt
+    _self_test_out = self_test_output_path(sys.argv)
+    if _self_test_out is not None:
+        sys.exit(run_self_test(_self_test_out))  # headless: before QApplication, CI only
+    if is_frozen_macos():
+        # yt-dlp writes the archive (and other state) into RESOURCES_DIR without creating it.
+        RESOURCES_DIR.mkdir(parents=True, exist_ok=True)
     if getattr(sys, "frozen", False):
         dirname = Path(sys._MEIPASS)  # type: ignore[attr-defined]
     else:
@@ -673,7 +682,7 @@ if __name__ == "__main__":
         QMessageBox.warning(
             None,
             "FFmpeg not found",
-            "FFmpeg is not installed or not on PATH.\nAudio and podcast downloads will fail.",
+            ffmpeg_missing_message(),
         )
 
     if DENO_EXECUTABLE is None:

@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from src import config
+from src.app_env import APPDATA_DIR
 from src.user_dirs import default_podcast_dir, default_video_dir
 
 
@@ -88,6 +89,74 @@ class TestPathResolution:
 
             importlib.reload(config)
             assert Path(".venv") / config.VENV_BIN_DIRNAME == config.VENV_SCRIPTS_DIR
+
+
+_STATE_ENV_KEYS = (
+    "VID_DL_ERROR_LOG",
+    "VID_DL_HISTORY_LOG",
+    "VID_DL_RESOURCES_DIR",
+    "VID_DL_ARCHIVE_PATH",
+    "VID_DL_COOKIES_FILE",
+    "VID_DL_PLAYLISTS_FILE",
+)
+
+
+def _reload_frozen(
+    monkeypatch: pytest.MonkeyPatch,
+    meipass: Path,
+    platform: str,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, Path]:
+    """Reload config as a frozen build on *platform*; snapshot, then restore real defaults."""
+    env = {k: v for k, v in os.environ.items() if k not in _STATE_ENV_KEYS}
+    env.update(extra_env or {})
+    with monkeypatch.context() as m, mock.patch.dict(os.environ, env, clear=True):
+        m.setattr(sys, "frozen", True, raising=False)
+        m.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+        m.setattr(sys, "platform", platform)
+        importlib.reload(config)
+        snapshot = {
+            name: getattr(config, name)
+            for name in (
+                "ERROR_LOG_PATH",
+                "HISTORY_LOG_PATH",
+                "RESOURCES_DIR",
+                "COOKIES_FILE",
+                "PENDING_QUEUE_FILE",
+                "FAILED_DOWNLOADS_FILE",
+                "PLAYLISTS_FILE",
+                "ARCHIVE_PATH",
+            )
+        }
+    importlib.reload(config)
+    return snapshot
+
+
+class TestFrozenStatePaths:
+    """Frozen macOS keeps state under App Support; Windows frozen/dev stay CWD-relative."""
+
+    def test_frozen_macos_state_under_appdata(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        paths = _reload_frozen(monkeypatch, tmp_path, "darwin")
+        for name, path in paths.items():
+            assert APPDATA_DIR in path.parents, name
+
+    def test_frozen_macos_env_override_still_wins(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        custom = tmp_path / "e.txt"
+        paths = _reload_frozen(monkeypatch, tmp_path, "darwin", {"VID_DL_ERROR_LOG": str(custom)})
+        assert paths["ERROR_LOG_PATH"] == custom
+
+    def test_frozen_windows_state_paths_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        paths = _reload_frozen(monkeypatch, tmp_path, "win32")
+        assert paths["ERROR_LOG_PATH"] == Path("error_log.txt")
+        assert paths["RESOURCES_DIR"] == Path("resources")
+        assert paths["ARCHIVE_PATH"].parts[-2:] == ("resources", "archive.txt")
+        assert APPDATA_DIR not in paths["ARCHIVE_PATH"].parents
 
 
 class TestTimeoutConfiguration:

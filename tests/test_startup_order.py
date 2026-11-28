@@ -99,3 +99,19 @@ def test_first_run_restart_exits_the_original_instance() -> None:
     )
     tail = [ast.unparse(s) for s in branch[spawns[-1] + 1 : -1]]
     assert all("quit" not in t for t in tail), f"dead app.quit() after restart spawn: {tail}"
+
+
+def _mentions(stmt: ast.stmt, name: str) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(stmt))
+
+
+def test_self_test_runs_after_logging_before_qapplication() -> None:
+    body = _main_block()
+    logging_idx = next(
+        i
+        for i, s in enumerate(body)
+        if isinstance(s, ast.Expr) and _mentions(s, "init_app_logging")
+    )
+    self_test_idx = next(i for i, s in enumerate(body) if _mentions(s, "self_test_output_path"))
+    qapp_idx = next(i for i, s in enumerate(body) if _mentions(s, "QApplication"))
+    assert logging_idx < self_test_idx < qapp_idx
