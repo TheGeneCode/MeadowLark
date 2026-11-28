@@ -2,22 +2,10 @@
 # Block pushing lines that name a private repo or this machine's profile path (dev backlog #28).
 scanner="$HOME/.claude/scripts/check_public_history.py"
 if [ -f "$scanner" ]; then
-  # test_module_size.py lists this repo's own non-shipped directory names, one of which
-  # the scanner misreads as a private repo name.
-  # Likewise "scripts" is the venv dir name (.venv/Scripts on Windows) in these files.
-  C:/Python314/python.exe "$scanner" --pre-push \
-    --allow-path "tests/test_module_size.py" \
-    --allow-path "README.md" \
-    --allow-path "scripts/setup_pot_provider.py" \
-    --allow-path "src/config.py" \
-    --allow-path "src/pot_provider.py" \
-    --allow-path "tests/test_config.py" \
-    --allow-path ".github/workflows/release.yml" \
-    --allow-path "meadowlark.spec" \
-    --allow-path "tests/test_macos_app_checks.py" \
-    --allow-path "tests/test_release_version.py" \
-    --allow-path "tests/test_release_workflow.py" \
-    --allow-path ".githooks/pre-push" || exit 1
+  # Repo names that are everyday code words (scripts/, .venv/Scripts) only match as
+  # owner/name, a GitHub URL or a clone path -- the scanner's "Qualified names" docstring.
+  # Don't --allow-path a file for a false positive: that unscans it for every pattern.
+  C:/Python314/python.exe "$scanner" --pre-push || exit 1
 else
   echo "pre-push: $scanner not found, public-history check skipped" >&2
 fi
