@@ -63,9 +63,7 @@ def bgutil_deno_registered() -> bool:
 
         load_all_plugins()
         providers = _registry._pot_providers.value.values()
-        return any(
-            getattr(cls, "PROVIDER_NAME", "") == _BGUTIL_PROVIDER_NAME for cls in providers
-        )
+        return any(getattr(cls, "PROVIDER_NAME", "") == _BGUTIL_PROVIDER_NAME for cls in providers)
     except Exception:
         return False
 

@@ -12,6 +12,11 @@ if [ -f "$scanner" ]; then
     --allow-path "src/config.py" \
     --allow-path "src/pot_provider.py" \
     --allow-path "tests/test_config.py" \
+    --allow-path ".github/workflows/release.yml" \
+    --allow-path "meadowlark.spec" \
+    --allow-path "tests/test_macos_app_checks.py" \
+    --allow-path "tests/test_release_version.py" \
+    --allow-path "tests/test_release_workflow.py" \
     --allow-path ".githooks/pre-push" || exit 1
 else
   echo "pre-push: $scanner not found, public-history check skipped" >&2
