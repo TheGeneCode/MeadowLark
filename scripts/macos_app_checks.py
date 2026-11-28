@@ -222,7 +222,8 @@ def cmd_bundle(args: argparse.Namespace) -> int:
 
 def cmd_self_test(args: argparse.Namespace) -> int:
     """Run ``--self-test`` as Finder would (CWD /, launchd PATH) and judge the JSON."""
-    app: Path = args.app
+    # Absolute, because POSIX resolves a relative argv[0] against `cwd` ("/"), not our CWD.
+    app: Path = args.app.resolve()
     out: Path = args.out
     out.parent.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []

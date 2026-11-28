@@ -180,3 +180,36 @@ def test_native_modules_flag_win32_in_dir_name_of_dylib(path: str) -> None:
 def test_arch_problems_universal_pass_and_lipo_error_flagged(*, archs: str, flagged: bool) -> None:
     problems = _load().arch_problems([Path("a.node")], lambda _p: archs)
     assert bool(problems) is flagged
+
+
+def test_self_test_launches_executable_by_absolute_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With ``cwd="/"``, POSIX resolves a relative argv[0] against ``/``, not the caller's CWD."""
+    import argparse
+    import subprocess
+
+    mod = _load()
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen["cmd"] = cmd
+        seen["cwd"] = kwargs.get("cwd")
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(mod, "copy_app_logs", lambda _dest: None)
+    monkeypatch.chdir(tmp_path)
+    args = argparse.Namespace(
+        app=Path("smoke/MeadowLark.app"),
+        out=Path("smoke_artifacts/self-test.json"),
+        require_ffmpeg=False,
+    )
+    mod.cmd_self_test(args)
+    cmd = seen["cmd"]
+    assert isinstance(cmd, list)
+    assert seen["cwd"] == "/"
+    exe = Path(str(cmd[0]))
+    assert exe.is_absolute()
+    assert exe == (tmp_path / "smoke" / "MeadowLark.app" / "Contents" / "MacOS" / "MeadowLark")
