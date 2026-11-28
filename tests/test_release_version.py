@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.metadata
 import importlib.util
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,8 +65,22 @@ def test_export_without_github_files_is_noop() -> None:
     _load().export_version("1.2.3", {})
 
 
-def test_declared_version_matches_installed_metadata() -> None:
-    assert _load().declared_version() == importlib.metadata.version("meadowlark")
+def test_declared_version_reads_project_table(tmp_path: Path) -> None:
+    # Not compared against importlib.metadata: uv syncs this project as a virtual root, so
+    # CI's test env has no meadowlark dist metadata (only release.yml's `uv pip install -e .`
+    # creates it, from this same [project].version). A local stray meadowlark.egg-info masks that.
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.decoy]\nversion = "0.0.0"\n\n[project]\nname = "x"\nversion = "9.8.7"\n',
+        encoding="utf-8",
+    )
+    assert _load().declared_version(pyproject) == "9.8.7"
+
+
+def test_repo_declared_version_is_taggable() -> None:
+    mod = _load()
+    declared = mod.declared_version()
+    assert mod.resolve_release_version("push", f"v{declared}", declared) == declared
 
 
 def test_main_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
