@@ -25,7 +25,7 @@ scripts/setup_pot_provider.py
 meadowlark.spec (Phase 3, text-based assertions -- Analysis() isn't
 importable outside a real PyInstaller build)
     - bundles the server dir as "bgutil-server" and the external plugin dir
-      as "yt-dlp-plugins/extractor"
+      as "yt_dlp_plugins/extractor" (a package dir under sys._MEIPASS)
     - copy_metadata("bgutil-ytdlp-pot-provider") is present (namespace-package
       metadata needed for yt-dlp's entry-point plugin discovery when frozen)
     - all 3 getpot_bgutil* modules are explicit hiddenimports
@@ -449,6 +449,8 @@ class TestSetupScript:
             "install",
             "--allow-scripts=npm:canvas",
             "--frozen",
+            "--node-modules-linker",
+            "hoisted",
         ]
 
     def test_setup_skips_when_node_modules_present(self, tmp_path: Path) -> None:
@@ -499,12 +501,24 @@ class TestSpecBundlesProviderAndServer:
         # default (sys._MEIPASS/bgutil-server in src.config), or the healthcheck
         # and script provider look in the wrong place.
         assert "bgutil-server" in spec_text
-        # yt-dlp's documented external-plugin layout beside the exe (fallback
-        # discovery path alongside the hiddenimports).
-        assert "yt-dlp-plugins/extractor" in spec_text
+        # yt-dlp's PluginFinder sits first on sys.meta_path and raises
+        # ModuleNotFoundError for `yt_dlp_plugins` unless some sys.path entry has a
+        # `yt_dlp_plugins/` directory -- the PYZ copies from hiddenimports are never
+        # consulted. sys._MEIPASS is on sys.path, so the plugin must land there under
+        # the package name. The old "yt-dlp-plugins/extractor" dest matched no
+        # search location, and the frozen app had no PO-token provider.
+        assert '(str(PLUGIN_DIR), "yt_dlp_plugins/extractor")' in spec_text
+        assert "yt-dlp-plugins" not in spec_text
         # The script-mode provider module is force-imported so PyInstaller's
         # namespace-package pruning cannot drop it.
         assert "getpot_bgutil_script" in spec_text
+
+    def test_spec_refuses_linked_node_modules(self) -> None:
+        """The spec fails the build when the server's node_modules contains links."""
+        spec_text = _SPEC_PATH.read_text(encoding="utf-8")
+        assert "linked_entries(" in spec_text
+        assert "raise SystemExit" in spec_text
+        assert "setup_pot_provider.py --force" in spec_text
 
     def test_spec_copies_provider_package_metadata(self) -> None:
         """

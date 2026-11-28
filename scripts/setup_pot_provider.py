@@ -10,8 +10,11 @@ fresh checkout must run this once after ``uv sync`` to populate it:
     uv run python scripts/setup_pot_provider.py
 
 Re-running is idempotent: it skips when ``node_modules`` already exists unless
-``--force`` is passed. The install command mirrors the upstream project's own
-``deno install --allow-scripts=npm:canvas --frozen`` (see the youtube-403 playbook).
+``--force`` is passed. The install command is the upstream project's
+``deno install --allow-scripts=npm:canvas --frozen`` plus
+``--node-modules-linker hoisted``: real directories instead of Deno's default
+junction/symlink layout, which PyInstaller/Inno Setup/ditto would drop or flatten
+(see docs/plan-notes.md). An existing linked layout is detected and re-installed.
 
 Installing ``node_modules`` is not on its own enough. Deno also caches the npm
 registry payload and the transpiled TS under ``DENO_DIR`` (default
@@ -46,6 +49,7 @@ _VENDOR_SERVER_DIR = _REPO_ROOT / "vendor" / "bgutil-pot-provider" / "server"
 sys.path.insert(0, str(_REPO_ROOT))
 
 from src.config import DENO_EXE_NAME, VENV_BIN_DIRNAME  # noqa: E402
+from src.node_modules_layout import linked_entries, remove_tree  # noqa: E402
 from src.pot_provider import warm_deno_cache  # noqa: E402
 
 _VENV_DENO = _REPO_ROOT / ".venv" / VENV_BIN_DIRNAME / DENO_EXE_NAME
@@ -72,7 +76,16 @@ def resolve_deno() -> str | None:
 
 def build_deno_install_cmd(deno: str) -> list[str]:
     """Return the ``deno install`` argv for the vendored server (kept for testing)."""
-    return [deno, "install", "--allow-scripts=npm:canvas", "--frozen"]
+    # hoisted = real directories, so PyInstaller datas / Inno Setup / ditto copy it intact
+    # (docs/plan-notes.md, "frozen-bgutil-server-node-modules").
+    return [
+        deno,
+        "install",
+        "--allow-scripts=npm:canvas",
+        "--frozen",
+        "--node-modules-linker",
+        "hoisted",
+    ]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -115,7 +128,15 @@ def main(argv: list[str] | None = None) -> int:
     deno = resolve_deno()
 
     node_modules = server_dir / "node_modules"
-    if node_modules.is_dir() and not args.force:
+    reinstall = args.force
+    links = linked_entries(node_modules) if node_modules.is_dir() else []
+    if links:
+        print(
+            f"re-installing: {node_modules} uses Deno's linked layout "
+            f"({len(links)} links); frozen builds need hoisted",
+        )
+        reinstall = True
+    if node_modules.is_dir() and not reinstall:
         print(f"already installed: {node_modules}")
     else:
         if deno is None:
@@ -127,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
+        # deno will not convert an existing layout in place.
+        remove_tree(node_modules)
         cmd = build_deno_install_cmd(deno)
         print(f"running: {' '.join(cmd)} (cwd={server_dir})")
         proc = subprocess.run(cmd, cwd=server_dir, check=False)  # noqa: S603

@@ -49,6 +49,8 @@ scripts/*
 !scripts/release_version.py
 # Track the macOS bundle checker -- release.yml's macOS smoke job and test_macos_app_checks.py run it.
 !scripts/macos_app_checks.py
+# Track the Windows frozen-app checker -- release.yml's build job runs it.
+!scripts/windows_app_checks.py
 # test_repo_hygiene.py fails if a script a test or workflow loads is still ignored here.
 # Ignore docs/ contents (not the dir itself) so the screenshot below can be re-included --
 # a negation can't rescue a file whose parent dir is excluded outright.

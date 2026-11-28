@@ -75,6 +75,20 @@ jobs:
             /DAppVersion=$env:VERSION `
             installer\setup.iss
 
+      # After the installer is built: the frozen app writes its CWD-relative state into dist/.
+      - name: Self-test the frozen app (PO-token provider, Deno, plugin)
+        shell: pwsh
+        run: uv run --no-sync python scripts/windows_app_checks.py self-test dist/MeadowLark --out smoke_artifacts/self-test.json
+
+      - name: Upload smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-smoke
+          path: smoke_artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
       # Release notes are written in publish, which sees both builds' checksums.
       - name: Write checksum
         shell: pwsh

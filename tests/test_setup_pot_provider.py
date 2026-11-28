@@ -17,7 +17,7 @@ resolve_deno
 
 build_deno_install_cmd
     - always                               -> [deno, "install", "--allow-scripts=npm:canvas",
-                                                 "--frozen"]
+                                                 "--frozen", "--node-modules-linker", "hoisted"]
 
 main — exit-code contract (highest-risk area per handoff)
     - server dir missing                          -> returns 2, message on stderr, nothing else runs
@@ -143,7 +143,14 @@ def test_resolve_deno_returns_none_when_neither_found(
 def test_build_deno_install_cmd_argv_shape() -> None:
     setup_mod = _load_setup()
     cmd = setup_mod.build_deno_install_cmd("deno")
-    assert cmd == ["deno", "install", "--allow-scripts=npm:canvas", "--frozen"]
+    assert cmd == [
+        "deno",
+        "install",
+        "--allow-scripts=npm:canvas",
+        "--frozen",
+        "--node-modules-linker",
+        "hoisted",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +223,61 @@ def test_main_force_reinstalls_even_when_node_modules_present(
     assert rc == 0
     mock_run.assert_called_once()
     mock_warm.assert_called_once_with(server_home=server_dir, scripts_dir=deno.parent)
+
+
+def test_main_linked_layout_is_reinstalled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    setup_mod = _load_setup()
+    server_dir = tmp_path / "server"
+    (server_dir / "node_modules").mkdir(parents=True)
+    link = server_dir / "node_modules" / "pkg"
+    deno = tmp_path / "denohome" / DENO_EXE_NAME
+    monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
+    monkeypatch.setattr(setup_mod, "resolve_deno", lambda: str(deno))
+    monkeypatch.setattr(setup_mod, "linked_entries", lambda _root: [link])
+    mock_remove = MagicMock()
+    monkeypatch.setattr(setup_mod, "remove_tree", mock_remove)
+    mock_run = MagicMock(return_value=MagicMock(returncode=0))
+    monkeypatch.setattr(setup_mod.subprocess, "run", mock_run)
+    monkeypatch.setattr(
+        setup_mod,
+        "warm_deno_cache",
+        MagicMock(return_value=DenoWarmResult(ok=True, elapsed_s=0.5, detail="")),
+    )
+
+    rc = setup_mod.main([])
+
+    assert rc == 0
+    mock_remove.assert_called_once_with(server_dir / "node_modules")
+    mock_run.assert_called_once()
+    assert mock_run.call_args.args[0][-2:] == ["--node-modules-linker", "hoisted"]
+    assert "(1 links)" in capsys.readouterr().out
+
+
+def test_main_hoisted_layout_is_left_alone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    setup_mod = _load_setup()
+    server_dir = tmp_path / "server"
+    (server_dir / "node_modules" / "pkg").mkdir(parents=True)
+    monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
+    monkeypatch.setattr(setup_mod, "resolve_deno", lambda: None)
+    mock_remove = MagicMock()
+    monkeypatch.setattr(setup_mod, "remove_tree", mock_remove)
+    mock_run = MagicMock()
+    monkeypatch.setattr(setup_mod.subprocess, "run", mock_run)
+
+    rc = setup_mod.main(["--skip-warm"])
+
+    assert rc == 0
+    mock_run.assert_not_called()
+    mock_remove.assert_not_called()
+    assert "already installed" in capsys.readouterr().out
 
 
 def test_main_returns_2_when_deno_unresolvable(

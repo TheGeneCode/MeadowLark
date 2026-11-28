@@ -378,6 +378,22 @@ def test_smoke_evidence_uploads_even_on_failure() -> None:
     assert _step_named(_release_job("build-macos"), "macos-smoke")["if"] == "always()"
 
 
+def test_windows_build_self_tests_frozen_app_after_installer() -> None:
+    names = [str(s.get("name", "")) for s in steps(_release_job("build"))]
+    installer = names.index("Build installer")
+    (check,) = [
+        i
+        for i, s in enumerate(steps(_release_job("build")))
+        if "windows_app_checks.py self-test" in str(s.get("run", ""))
+    ]
+    assert check > installer
+    assert "uv run --no-sync" in str(steps(_release_job("build"))[check]["run"])
+
+
+def test_windows_smoke_evidence_uploads_even_on_failure() -> None:
+    assert _step_named(_release_job("build"), "windows-smoke")["if"] == "always()"
+
+
 def test_dispatch_dry_run_never_publishes() -> None:
     release = load_workflow("release.yml")
     assert "workflow_dispatch" in triggers(release)

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import json
 import shutil
 import subprocess
 import sys
@@ -27,6 +26,12 @@ from src.app_env import APPDATA_DIR  # noqa: E402
 from src.config import DENO_EXE_NAME  # noqa: E402
 from src.platform_runtime import HOMEBREW_BIN_DIRS  # noqa: E402
 from src.pot_provider import check_pot_provider  # noqa: E402
+from src.self_test import (  # noqa: E402
+    STATE_PATH_KEYS,
+    launch_self_test,
+    print_problems,
+    report_problems,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -35,12 +40,14 @@ if TYPE_CHECKING:
 LAUNCHD_PATH: Final = "/usr/bin:/bin:/usr/sbin:/sbin"
 APP_EXECUTABLE: Final = Path("Contents/MacOS/MeadowLark")
 FRAMEWORKS: Final = Path("Contents/Frameworks")
+RESOURCES: Final = Path("Contents/Resources")
 SERVER_DIRNAME: Final = "bgutil-server"
+PLUGIN_RELDIR: Final = Path("yt_dlp_plugins/extractor")
+PLUGIN_SCRIPT: Final = "getpot_bgutil_script.py"
 # The self-test warm-up may take 300 s on a cold Deno cache.
 SELF_TEST_TIMEOUT_S: Final = 420.0
 PROCESS_NAME: Final = "MeadowLark"
 _APPEAR_TIMEOUT_S: Final = 30
-_STATE_PATH_KEYS: Final = ("error_log_path", "history_log_path", "resources_dir", "archive_path")
 
 
 # --------------------------------------------------------------------------- pure verdicts
@@ -48,7 +55,7 @@ _STATE_PATH_KEYS: Final = ("error_log_path", "history_log_path", "resources_dir"
 
 def find_server_home(app: Path) -> Path | None:
     """Return the bundled bgutil server dir (Frameworks first, then Resources), if any."""
-    for parent in (FRAMEWORKS, Path("Contents/Resources")):
+    for parent in (FRAMEWORKS, RESOURCES):
         candidate = app / parent / SERVER_DIRNAME
         if candidate.is_dir():
             return candidate
@@ -97,26 +104,11 @@ def self_test_problems(
     state_root: Path,
     require_ffmpeg: bool,
 ) -> list[str]:
-    """Judge a ``--self-test`` JSON report."""
-    problems: list[str] = []
-    if report.get("ok") is not True:
-        pot = report.get("pot_provider")
-        summary = pot.get("summary") if isinstance(pot, dict) else None
-        warm = report.get("deno_warm")
-        detail = warm.get("detail") if isinstance(warm, dict) else None
-        problems.append(
-            "self-test ok is not true: "
-            f"pot_provider.summary={summary!r}, "
-            f"bgutil_deno_registered={report.get('bgutil_deno_registered')!r}, "
-            f"deno_warm.detail={detail!r}, state_error={report.get('state_error')!r}",
-        )
-    if report.get("frozen") is not True:
-        problems.append(f"frozen is {report.get('frozen')!r}, expected True")
-    if report.get("platform") != "darwin":
-        problems.append(f"platform is {report.get('platform')!r}, expected 'darwin'")
+    """Judge a ``--self-test`` JSON report: the shared checks plus the macOS-only ones."""
+    problems = report_problems(report, platform="darwin")
     if report.get("cwd") != "/":
         problems.append(f"cwd is {report.get('cwd')!r}, expected '/' (Finder)")
-    for key in _STATE_PATH_KEYS:
+    for key in STATE_PATH_KEYS:
         value = report.get(key)
         if not isinstance(value, str) or not Path(value).is_relative_to(state_root):
             problems.append(f"{key} {value!r} is not under the state root {state_root}")
@@ -148,12 +140,6 @@ def copy_app_logs(dest: Path) -> None:
         source = APPDATA_DIR / name
         if source.is_file():
             shutil.copy2(source, dest / name)
-
-
-def _report(problems: Sequence[str]) -> int:
-    for problem in problems:
-        print(f"::error::{problem}")
-    return 1 if problems else 0
 
 
 # ------------------------------------------------------------------------- subcommands
@@ -213,47 +199,46 @@ def cmd_bundle(args: argparse.Namespace) -> int:
         print(f"server home: {server_home} -> {Path(server_home).resolve()}")
         _check_native_modules(server_home, problems)
     _check_deno(app, problems)
+    _check_plugin_file(app, problems)
+    # `check_pot_provider` imports the plugin in THIS (host) interpreter, so its
+    # `plugin_installed` says nothing about the bundle; judge only the file-based fields. The
+    # import-level proof (the frozen app's own loader) is the `self-test` subcommand.
     status = check_pot_provider(server_home=server_home, scripts_dir=app / FRAMEWORKS)
     print(dataclasses.asdict(status))
-    if not status.ok:
-        problems.append(f"PO-token provider incomplete: {status.summary()}")
-    return _report(problems)
+    if not (status.deno_ok and status.script_found and status.node_modules_found):
+        problems.append(
+            "PO-token provider files incomplete: "
+            f"deno_ok={status.deno_ok}, script_found={status.script_found}, "
+            f"node_modules_found={status.node_modules_found}",
+        )
+    return print_problems(problems)
+
+
+def _check_plugin_file(app: Path, problems: list[str]) -> None:
+    rel = PLUGIN_RELDIR / PLUGIN_SCRIPT
+    if not any((app / parent / rel).is_file() for parent in (FRAMEWORKS, RESOURCES)):
+        problems.append(f"no {rel.as_posix()} under {app}/Contents/{{Frameworks,Resources}}")
 
 
 def cmd_self_test(args: argparse.Namespace) -> int:
     """Run ``--self-test`` as Finder would (CWD /, launchd PATH) and judge the JSON."""
-    # Absolute, because POSIX resolves a relative argv[0] against `cwd` ("/"), not our CWD.
-    app: Path = args.app.resolve()
+    app: Path = args.app
     out: Path = args.out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    problems: list[str] = []
     try:
-        proc = subprocess.run(  # noqa: S603
-            [str(app / APP_EXECUTABLE), "--self-test", str(out.resolve())],
+        report, problems = launch_self_test(
+            app.resolve() / APP_EXECUTABLE,
+            out,
+            cwd=Path("/"),
             env=self_test_env(str(Path.home())),
-            cwd="/",
-            capture_output=True,
-            text=True,
-            timeout=SELF_TEST_TIMEOUT_S,
-            check=False,
+            timeout_s=SELF_TEST_TIMEOUT_S,
         )
-    except subprocess.TimeoutExpired:
-        problems.append(f"self-test timed out after {SELF_TEST_TIMEOUT_S:.0f}s")
+    finally:
         copy_app_logs(out.parent)
-        return _report(problems)
-    print(f"return code: {proc.returncode}\n{proc.stdout}\n{proc.stderr}")
-    copy_app_logs(out.parent)
-    if proc.returncode != 0:
-        problems.append(f"self-test exited {proc.returncode}")
-    if not out.is_file():
-        problems.append(f"self-test wrote no JSON at {out}")
-        return _report(problems)
-    report = json.loads(out.read_text(encoding="utf-8"))
-    print(json.dumps(report, indent=2))
-    problems.extend(
-        self_test_problems(report, state_root=APPDATA_DIR, require_ffmpeg=args.require_ffmpeg),
-    )
-    return _report(problems)
+    if report is not None:
+        problems.extend(
+            self_test_problems(report, state_root=APPDATA_DIR, require_ffmpeg=args.require_ffmpeg),
+        )
+    return print_problems(problems)
 
 
 def _is_running() -> bool:
@@ -295,7 +280,7 @@ def cmd_gui(args: argparse.Namespace) -> int:
         print(f"::warning::screencapture failed (TCC may block capture): {reason}")
     copy_app_logs(artifacts)
     subprocess.run(["pkill", "-x", PROCESS_NAME], check=False)  # noqa: S603, S607
-    return _report(problems)
+    return print_problems(problems)
 
 
 def build_parser() -> argparse.ArgumentParser:

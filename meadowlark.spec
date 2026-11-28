@@ -10,6 +10,7 @@ from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 sys.path.insert(0, SPECPATH)  # noqa: F821 -- SPECPATH is injected by PyInstaller
 from src.config import deno_exe_name  # noqa: E402
+from src.node_modules_layout import linked_entries  # noqa: E402
 
 # Off again before copy_metadata runs: with the repo root first on sys.path, importlib.metadata
 # picks up a stale local meadowlark.egg-info instead of the installed dist-info.
@@ -29,6 +30,16 @@ if _plugin is None or _plugin.origin is None:
     raise SystemExit("bgutil-ytdlp-pot-provider is not installed in this venv")
 PLUGIN_DIR = Path(_plugin.origin).parent
 
+# Deno's default node_modules is links (junctions / symlinks). PyInstaller's datas walk drops or
+# flattens them, and Deno then cannot resolve packages in the frozen app.
+SERVER_DIR = Path("vendor/bgutil-pot-provider/server")
+_links = linked_entries(SERVER_DIR / "node_modules")
+if _links:
+    raise SystemExit(
+        f"{len(_links)} links in {SERVER_DIR}/node_modules (first: {_links[0]}); "
+        "run `uv run python scripts/setup_pot_provider.py --force` for the hoisted layout"
+    )
+
 # macOS: PyInstaller turns the .png into .icns (needs Pillow, in the dev group).
 ICON = "resources/icons/meadowlark.png" if IS_MACOS else "resources/icons/meadowlark.ico"
 # UPX invalidates macOS code signatures; arm64 macOS refuses to run unsigned code.
@@ -47,8 +58,10 @@ a = Analysis(
         # (cookies.txt, archive.txt, playlists/, *_queue.json, failed_downloads.json) that a
         # local build would otherwise bundle into the installer.
         ("resources/icons", "resources/icons"),
-        (str(PLUGIN_DIR), "yt-dlp-plugins/extractor"),
-        ("vendor/bgutil-pot-provider/server", "bgutil-server"),
+        # Under the package name in sys._MEIPASS (a sys.path entry): yt-dlp's PluginFinder only
+        # resolves `yt_dlp_plugins` from a real `<sys.path entry>/yt_dlp_plugins/` directory.
+        (str(PLUGIN_DIR), "yt_dlp_plugins/extractor"),
+        (str(SERVER_DIR), "bgutil-server"),
     ],
     hiddenimports=[
         *collect_submodules("yt_dlp"),

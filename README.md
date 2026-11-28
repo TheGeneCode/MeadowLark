@@ -434,7 +434,9 @@ The generate script is already vendored in the repo, so setup is a single comman
 uv run python scripts/setup_pot_provider.py
 ```
 
-This runs `deno install` in `vendor/bgutil-pot-provider/server`, creating `node_modules` next to the vendored `src/generate_once.ts`, then **warms Deno's module cache** (see below). Run it once after `uv sync` — the `deno install` half is a no-op if `node_modules` already exists (unless you pass `--force`), while the warm-up runs every time and costs ~2s once warm. Then restart MeadowLark — the warning dialog should no longer appear, and 1080p downloads will succeed.
+This runs `deno install --node-modules-linker hoisted` in `vendor/bgutil-pot-provider/server`, creating `node_modules` next to the vendored `src/generate_once.ts`, then **warms Deno's module cache** (see below). Run it once after `uv sync` — the `deno install` half is a no-op if `node_modules` already exists (unless you pass `--force`), while the warm-up runs every time and costs ~2s once warm. Then restart MeadowLark — the warning dialog should no longer appear, and 1080p downloads will succeed.
+
+The server is installed **hoisted** (real directories, no junctions/symlinks) so the packaged build can copy it intact. A checkout installed with Deno's older linked layout is detected and migrated automatically on the next run; `--force` reinstalls from scratch.
 
 | Flag | Default | What it does |
 |---|---|---|

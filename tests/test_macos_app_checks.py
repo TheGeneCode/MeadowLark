@@ -187,10 +187,10 @@ def test_self_test_launches_executable_by_absolute_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With ``cwd="/"``, POSIX resolves a relative argv[0] against ``/``, not the caller's CWD."""
-    import argparse
     import subprocess
 
-    mod = _load()
+    from src import self_test
+
     seen: dict[str, object] = {}
 
     def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -198,18 +198,94 @@ def test_self_test_launches_executable_by_absolute_path(
         seen["cwd"] = kwargs.get("cwd")
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
-    monkeypatch.setattr(mod, "copy_app_logs", lambda _dest: None)
+    monkeypatch.setattr(self_test.subprocess, "run", fake_run)
     monkeypatch.chdir(tmp_path)
-    args = argparse.Namespace(
-        app=Path("smoke/MeadowLark.app"),
-        out=Path("smoke_artifacts/self-test.json"),
-        require_ffmpeg=False,
+    cwd = Path("/")
+    report, problems = self_test.launch_self_test(
+        Path("smoke/MeadowLark.app/Contents/MacOS/MeadowLark"),
+        Path("smoke_artifacts/self-test.json"),
+        cwd=cwd,
+        env=None,
+        timeout_s=1.0,
     )
-    mod.cmd_self_test(args)
     cmd = seen["cmd"]
     assert isinstance(cmd, list)
-    assert seen["cwd"] == "/"
+    assert seen["cwd"] == cwd
     exe = Path(str(cmd[0]))
     assert exe.is_absolute()
     assert exe == (tmp_path / "smoke" / "MeadowLark.app" / "Contents" / "MacOS" / "MeadowLark")
+    assert Path(str(cmd[-1])) == tmp_path / "smoke_artifacts" / "self-test.json"
+    assert report is None
+    assert problems[0] == "self-test exited 1"
+
+
+def test_bundle_ignores_host_plugin_verdict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The host's ``plugin_installed=True`` must not hide a plugin file missing from the bundle."""
+    import argparse
+
+    from src.pot_provider import PotProviderStatus
+
+    mod = _load()
+    app = tmp_path / "MeadowLark.app"
+    (app / "Contents" / "Frameworks" / "yt_dlp_plugins" / "extractor").mkdir(parents=True)
+    monkeypatch.setattr(mod, "_check_signature_and_arch", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_native_modules", lambda _home, _problems: None)
+    monkeypatch.setattr(mod, "_check_deno", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "find_server_home", lambda _app: app / "Contents" / "Frameworks")
+    monkeypatch.setattr(
+        mod,
+        "check_pot_provider",
+        lambda **_kw: PotProviderStatus(
+            plugin_installed=True,
+            deno_ok=True,
+            script_found=True,
+            node_modules_found=True,
+        ),
+    )
+    assert mod.cmd_bundle(argparse.Namespace(app=app)) == 1
+    errors = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::error::")]
+    assert len(errors) == 1
+    assert "yt_dlp_plugins/extractor/getpot_bgutil_script.py" in errors[0]
+
+
+def test_bundle_judges_file_fields_not_plugin_installed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Plugin file present, host import fails: pass; a missing file field: named failure."""
+    import argparse
+
+    from src.pot_provider import PotProviderStatus
+
+    mod = _load()
+    app = tmp_path / "MeadowLark.app"
+    plugin_dir = app / "Contents" / "Resources" / "yt_dlp_plugins" / "extractor"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "getpot_bgutil_script.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(mod, "_check_signature_and_arch", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_native_modules", lambda _home, _problems: None)
+    monkeypatch.setattr(mod, "_check_deno", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "find_server_home", lambda _app: app / "Contents" / "Frameworks")
+    for node_modules_found, code in ((True, 0), (False, 1)):
+        monkeypatch.setattr(
+            mod,
+            "check_pot_provider",
+            lambda nm=node_modules_found, **_kw: PotProviderStatus(
+                plugin_installed=False,
+                deno_ok=True,
+                script_found=True,
+                node_modules_found=nm,
+            ),
+        )
+        assert mod.cmd_bundle(argparse.Namespace(app=app)) == code
+    errors = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::error::")]
+    expected = (
+        "::error::PO-token provider files incomplete: "
+        "deno_ok=True, script_found=True, node_modules_found=False"
+    )
+    assert errors == [expected]
