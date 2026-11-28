@@ -41,6 +41,7 @@ src.ydl_options.JS_RUNTIMES_CONFIG
 
 import importlib
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Self
@@ -50,6 +51,7 @@ import pytest
 
 import src.settings_dialog as sd
 from src import config, logging_utils
+from src.config import DENO_EXE_NAME
 from src.ydl_options import JS_RUNTIMES_CONFIG, resolve_cookiefile
 
 # Threads in the race test are handed off promptly; a genuine deadlock/regression
@@ -286,6 +288,10 @@ class TestResolveCookiefile:
         with patch.dict(sd._runtime, {"VID_DL_COOKIES_FILE": str(missing)}):
             assert resolve_cookiefile() == str(missing.resolve())
 
+    @pytest.mark.skipif(
+        os.name != "nt",
+        reason="UNC paths are Windows-only; on POSIX a backslash is a file-name character",
+    )
     def test_unc_path_resolves_without_raising(self) -> None:
         """A UNC path must not trip Path.resolve() up on Windows."""
         unc = r"\\fileserver\share\cookies.txt"
@@ -296,10 +302,10 @@ class TestResolveCookiefile:
 
     def test_trailing_separator_is_normalized(self, tmp_path: Path) -> None:
         """A trailing separator on the configured dir must not survive resolution."""
-        configured = str(tmp_path) + "\\"
+        configured = str(tmp_path) + os.sep
         with patch.dict(sd._runtime, {"VID_DL_COOKIES_FILE": configured}):
             resolved = resolve_cookiefile()
-        assert not resolved.endswith("\\")
+        assert not resolved.endswith(os.sep)
         assert resolved == str(tmp_path.resolve())
 
     def test_symlink_resolves_to_real_target(self, tmp_path: Path) -> None:
@@ -345,7 +351,7 @@ class TestJsRuntimesConfig:
         if path is None:
             pytest.skip("bundled deno.exe not installed in this environment")
         assert Path(path).is_absolute()
-        assert Path(path).name == "deno.exe"
+        assert Path(path).name == DENO_EXE_NAME
 
     def test_path_omitted_when_binary_missing(self) -> None:
         """Without the binary, omit ``path`` so yt-dlp falls back to PATH search."""

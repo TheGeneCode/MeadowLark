@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .config import POT_PROVIDER_SERVER_HOME, VENV_SCRIPTS_DIR
+from .config import DENO_EXE_NAME, POT_PROVIDER_SERVER_HOME, VENV_SCRIPTS_DIR
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,8 +107,8 @@ def _plugin_importable() -> bool:
 
 
 def _deno_ok(scripts_dir: Path) -> bool:
-    """Return True if ``scripts_dir`` has a deno.exe at version >= ``_DENO_MIN_VERSION``."""
-    deno = scripts_dir / "deno.exe"
+    """Return True if ``scripts_dir`` has Deno at version >= ``_DENO_MIN_VERSION``."""
+    deno = scripts_dir / DENO_EXE_NAME
     if not deno.is_file():
         return False
     try:
@@ -139,7 +139,7 @@ def check_pot_provider(
 
     Args:
         server_home: Provider server root; defaults to ``POT_PROVIDER_SERVER_HOME``.
-        scripts_dir: Dir holding ``deno.exe``; defaults to ``VENV_SCRIPTS_DIR``.
+        scripts_dir: Dir holding the Deno executable; defaults to ``VENV_SCRIPTS_DIR``.
 
     Returns:
         A ``PotProviderStatus`` snapshot.
@@ -223,7 +223,7 @@ def warm_deno_cache(
 
     Args:
         server_home: Provider server root; defaults to ``POT_PROVIDER_SERVER_HOME``.
-        scripts_dir: Dir holding ``deno.exe``; defaults to ``VENV_SCRIPTS_DIR``.
+        scripts_dir: Dir holding the Deno executable; defaults to ``VENV_SCRIPTS_DIR``.
         timeout: Hard cap on the warm-up subprocess.
 
     Returns:
@@ -231,10 +231,10 @@ def warm_deno_cache(
     """
     home = Path(server_home) if server_home is not None else POT_PROVIDER_SERVER_HOME
     scripts = Path(scripts_dir) if scripts_dir is not None else VENV_SCRIPTS_DIR
-    deno = scripts / "deno.exe"
+    deno = scripts / DENO_EXE_NAME
 
     if not deno.is_file():
-        return DenoWarmResult(False, 0.0, f"deno.exe not found at {deno}")
+        return DenoWarmResult(False, 0.0, f"{DENO_EXE_NAME} not found at {deno}")
     if not home.joinpath(*_SCRIPT_RELPATH).is_file():
         return DenoWarmResult(False, 0.0, f"generate_once.ts not found under {home}")
     if not (home / _NODE_MODULES).is_dir():
@@ -321,7 +321,7 @@ def start_deno_warmup(
 
     Args:
         server_home: Provider server root; defaults to ``POT_PROVIDER_SERVER_HOME``.
-        scripts_dir: Dir holding ``deno.exe``; defaults to ``VENV_SCRIPTS_DIR``.
+        scripts_dir: Dir holding the Deno executable; defaults to ``VENV_SCRIPTS_DIR``.
 
     Returns:
         The started thread, or None if a warm-up was already started.

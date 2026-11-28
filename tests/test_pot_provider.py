@@ -96,6 +96,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src import pot_provider
+from src.config import DENO_EXE_NAME
 
 # ---------------------------------------------------------------------------
 # Tree helpers
@@ -191,7 +192,7 @@ def test_summary_lists_multiple_missing(tmp_path: Path) -> None:
 
 
 def test_deno_ok_parses_recent_version(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         return_value=MagicMock(returncode=0, stdout="deno 2.5.4 (stable)"),
@@ -200,7 +201,7 @@ def test_deno_ok_parses_recent_version(tmp_path: Path) -> None:
 
 
 def test_deno_ok_rejects_old_version(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         return_value=MagicMock(returncode=0, stdout="deno 1.46.3"),
@@ -364,7 +365,7 @@ def test_deno_ok_version_string_boundaries(
     *,
     expected: bool,
 ) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         return_value=MagicMock(returncode=0, stdout=stdout),
@@ -373,7 +374,7 @@ def test_deno_ok_version_string_boundaries(
 
 
 def test_deno_ok_none_stdout_does_not_crash(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         return_value=MagicMock(returncode=0, stdout=None),
@@ -382,7 +383,7 @@ def test_deno_ok_none_stdout_does_not_crash(tmp_path: Path) -> None:
 
 
 def test_deno_ok_nonzero_returncode_short_circuits(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         return_value=MagicMock(returncode=1, stdout="deno 2.5.4 (release)"),
@@ -391,7 +392,7 @@ def test_deno_ok_nonzero_returncode_short_circuits(tmp_path: Path) -> None:
 
 
 def test_deno_ok_timeout_expired_swallowed(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         side_effect=subprocess.TimeoutExpired(cmd="deno --version", timeout=5.0),
@@ -400,7 +401,7 @@ def test_deno_ok_timeout_expired_swallowed(tmp_path: Path) -> None:
 
 
 def test_deno_ok_oserror_swallowed(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch(
         "src.pot_provider.subprocess.run",
         side_effect=FileNotFoundError("deno.exe vanished"),
@@ -409,7 +410,7 @@ def test_deno_ok_oserror_swallowed(tmp_path: Path) -> None:
 
 
 def test_deno_ok_exe_path_is_directory_not_file(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").mkdir()
+    (tmp_path / DENO_EXE_NAME).mkdir()
     with patch("src.pot_provider.subprocess.run") as mock_run:
         assert pot_provider._deno_ok(tmp_path) is False
     mock_run.assert_not_called()
@@ -422,7 +423,7 @@ def test_deno_ok_numeric_not_lexical_comparison(tmp_path: Path) -> None:
     "2.10.0" < "2.9.0" lexically even though it is numerically newer; the
     implementation must compare version tuples as integers.
     """
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with (
         patch("src.pot_provider._DENO_MIN_VERSION", (2, 9, 0)),
         patch(
@@ -640,7 +641,7 @@ def test_build_warm_cmd_flags_match_plugin_jsrt_args(tmp_path: Path) -> None:
     from yt_dlp_plugins.extractor.getpot_bgutil_script import BgUtilScriptDenoPTP
 
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     cmd = pot_provider.build_warm_cmd(deno, home)
 
@@ -665,7 +666,7 @@ def test_build_warm_cmd_flags_match_plugin_jsrt_args(tmp_path: Path) -> None:
 
 def test_build_warm_cmd_points_at_server_home_script(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     cmd = pot_provider.build_warm_cmd(deno, home)
 
@@ -681,7 +682,7 @@ def test_build_warm_cmd_escapes_literal_commas(
 ) -> None:
     server_home = tmp_path / "a,b"
     home = _valid_tree(server_home)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     xdg = tmp_path / "xdg"  # comma-free, so only the server_home comma is under test
     monkeypatch.setenv("XDG_CACHE_HOME", str(xdg))
@@ -755,7 +756,7 @@ def test_build_warm_env_copies_environ() -> None:
 
 def test_warm_deno_cache_ok_on_returncode_zero(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch(
         "src.pot_provider.subprocess.run",
@@ -773,14 +774,14 @@ def test_warm_deno_cache_skips_when_deno_absent(tmp_path: Path) -> None:
         result = pot_provider.warm_deno_cache(server_home=home, scripts_dir=tmp_path)
     mock_run.assert_not_called()
     assert result.ok is False
-    assert "deno.exe" in result.detail
+    assert DENO_EXE_NAME in result.detail
 
 
 def test_warm_deno_cache_skips_when_script_missing(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     (home / "node_modules").mkdir()
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch("src.pot_provider.subprocess.run") as mock_run:
         result = pot_provider.warm_deno_cache(server_home=home, scripts_dir=tmp_path)
@@ -793,7 +794,7 @@ def test_warm_deno_cache_skips_when_node_modules_missing(tmp_path: Path) -> None
     home = tmp_path / "home"
     (home / "src").mkdir(parents=True)
     (home / "src" / "generate_once.ts").touch()
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch("src.pot_provider.subprocess.run") as mock_run:
         result = pot_provider.warm_deno_cache(server_home=home, scripts_dir=tmp_path)
@@ -804,7 +805,7 @@ def test_warm_deno_cache_skips_when_node_modules_missing(tmp_path: Path) -> None
 
 def test_warm_deno_cache_returns_not_ok_on_timeout(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch(
         "src.pot_provider.subprocess.run",
@@ -821,7 +822,7 @@ def test_warm_deno_cache_returns_not_ok_on_timeout(tmp_path: Path) -> None:
 
 def test_warm_deno_cache_returns_not_ok_on_oserror(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch(
         "src.pot_provider.subprocess.run",
@@ -834,7 +835,7 @@ def test_warm_deno_cache_returns_not_ok_on_oserror(tmp_path: Path) -> None:
 
 def test_warm_deno_cache_reports_stderr_on_failure(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch(
         "src.pot_provider.subprocess.run",
@@ -847,7 +848,7 @@ def test_warm_deno_cache_reports_stderr_on_failure(tmp_path: Path) -> None:
 
 def test_warm_deno_cache_reports_stdout_on_failure_no_stderr(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch(
         "src.pot_provider.subprocess.run",
@@ -860,7 +861,7 @@ def test_warm_deno_cache_reports_stdout_on_failure_no_stderr(tmp_path: Path) -> 
 
 def test_warm_deno_cache_passes_no_window_creationflag(tmp_path: Path) -> None:
     home = _valid_tree(tmp_path)
-    deno = tmp_path / "deno.exe"
+    deno = tmp_path / DENO_EXE_NAME
     deno.touch()
     with patch("src.pot_provider.subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(
@@ -883,7 +884,7 @@ def test_warm_deno_cache_passes_no_window_creationflag(tmp_path: Path) -> None:
 
 
 def test_deno_ok_passes_no_window_creationflag(tmp_path: Path) -> None:
-    (tmp_path / "deno.exe").touch()
+    (tmp_path / DENO_EXE_NAME).touch()
     with patch("src.pot_provider.subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout="deno 2.5.4")
         pot_provider._deno_ok(tmp_path)
@@ -904,3 +905,18 @@ def test_deno_warm_result_is_frozen_dataclass() -> None:
     result = pot_provider.DenoWarmResult(ok=True, elapsed_s=1.5, detail="version 1.3.1")
     with pytest.raises(FrozenInstanceError):
         result.ok = False
+
+
+def test_deno_ok_ignores_other_platforms_name(tmp_path: Path) -> None:
+    other = "deno" if DENO_EXE_NAME == "deno.exe" else "deno.exe"
+    (tmp_path / other).touch()
+    with patch("src.pot_provider.subprocess.run") as mock_run:
+        assert pot_provider._deno_ok(tmp_path) is False
+    mock_run.assert_not_called()
+
+
+def test_warm_missing_names_platform_exe(tmp_path: Path) -> None:
+    home = _valid_tree(tmp_path / "srv")
+    result = pot_provider.warm_deno_cache(server_home=home, scripts_dir=tmp_path)
+    assert result.ok is False
+    assert DENO_EXE_NAME in result.detail

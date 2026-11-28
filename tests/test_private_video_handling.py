@@ -1,105 +1,20 @@
-import importlib.util
 import queue
-import sys
 
 # helper function to import the main module even though its filename contains a space
 import types
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from src.exceptions import PodcastResolutionError
 from src.podcast_helpers import MAX_LOOKAHEAD, fetch_latest_accessible_entry
-
-
-def _restore_module(name: str, mod: types.ModuleType | None) -> None:
-    """
-    Restore (or remove) a saved module and its parent-package attribute.
-
-    exec_module re-imports popped submodules under the fake yt_dlp and rebinds
-    them on their parent package (e.g. src.ydl_utils on src).  Restoring only
-    sys.modules leaves a stale fake-bound attribute that breaks mock.patch
-    targets resolved via getattr-walk like "src.ydl_utils.yt_dlp.YoutubeDL".
-    """
-    if mod is None:
-        sys.modules.pop(name, None)
-        return
-    sys.modules[name] = mod
-    parent_name, _, child = name.rpartition(".")
-    if parent_name:
-        parent = sys.modules.get(parent_name)
-        if parent is not None:
-            setattr(parent, child, mod)
+from tests._vd_loader import import_vid_module as _load_vd
 
 
 def import_vid_module():
-    # before loading the target module, provide a minimal fake yt_dlp so the
-    # import statement inside the file succeeds.  Individual tests will
-    # monkeypatch ``YoutubeDL`` on the imported module as needed.
-    fake = types.ModuleType("yt_dlp")
-
-    # a dummy context manager; methods will be replaced by tests via monkeypatch
-    class _Dummy:
-        def __init__(self, opts):
-            self.opts = opts
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc_val, exc_tb):
-            return False
-
-        def extract_info(self, url, download=False):
-            raise RuntimeError("unpatched DummyYDL invoked")
-
-    fake.YoutubeDL = _Dummy
-    # also provide a minimal ``yt_dlp.utils`` namespace so imports in src/qyt.py succeed
-    utils_mod = types.ModuleType("yt_dlp.utils")
-
-    class DownloadError(Exception):
-        pass
-
-    class ExtractorError(Exception):
-        pass
-
-    class MaxDownloadsReached(Exception):
-        pass
-
-    utils_mod.DownloadError = DownloadError
-    utils_mod.ExtractorError = ExtractorError
-    utils_mod.MaxDownloadsReached = MaxDownloadsReached
-
-    # src.playlist_entry needs the real yt_dlp.extractor tree, which the fake lacks.
-    importlib.import_module("src.playlist_entry")
-    # Import qyt under the real yt_dlp so it doesn't bind to the fake-bound download_executor.
-    importlib.import_module("src.qyt")
-
-    old_yt_dlp = sys.modules.get("yt_dlp")
-    old_yt_dlp_utils = sys.modules.get("yt_dlp.utils")
-    old_src_download_executor = sys.modules.get("src.download_executor")
-    old_src_ydl_utils = sys.modules.get("src.ydl_utils")
-    sys.modules["yt_dlp"] = fake
-    sys.modules["yt_dlp.utils"] = utils_mod
-    sys.modules.pop("src.download_executor", None)
-    sys.modules.pop("src.ydl_utils", None)
-
-    path = str(Path(__file__).parent.parent / "meadowlark.pyw")
-    # Ensure the repo root is on sys.path so `src.*` imports succeed
-    repo_root = str(Path(path).parent)
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
-    spec = importlib.util.spec_from_file_location("vd", path)
-    vd = importlib.util.module_from_spec(spec)
-    sys.modules["vd"] = vd
-    try:
-        spec.loader.exec_module(vd)
-    finally:
-        _restore_module("yt_dlp", old_yt_dlp)
-        _restore_module("yt_dlp.utils", old_yt_dlp_utils)
-        _restore_module("src.download_executor", old_src_download_executor)
-        _restore_module("src.ydl_utils", old_src_ydl_utils)
-    return vd
+    # src.qyt must be imported under the real yt_dlp first, or it binds the fake-bound
+    # download_executor (this file's original reason for its own loader copy).
+    return _load_vd(preimport=("src.playlist_entry", "src.qyt"))
 
 
 def test_fetch_latest_accessible_entry_skips_private(monkeypatch):

@@ -14,14 +14,16 @@ from typing import Final
 
 from dotenv import load_dotenv
 
-APPDATA_DIR: Final[Path] = Path.home() / "AppData" / "Roaming" / "MeadowLark"
+from .user_dirs import user_config_dir
+
+APPDATA_DIR: Final[Path] = user_config_dir("MeadowLark")
 USER_ENV_PATH: Final[Path] = APPDATA_DIR / ".env"
 
 
 @functools.cache
 def load_app_env() -> None:
     """
-    Load the user's AppData ``.env``, then the project ``.env`` (dev), once per process.
+    Load the user ``.env``, then the project ``.env`` (dev), once per process.
 
     Neither call overrides a var already set, so the shell (and ``tests/conftest.py``)
     win over both files, and the AppData file wins over the project one.

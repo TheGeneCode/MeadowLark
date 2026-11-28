@@ -4,7 +4,15 @@ scanner="$HOME/.claude/scripts/check_public_history.py"
 if [ -f "$scanner" ]; then
   # test_module_size.py lists this repo's own non-shipped directory names, one of which
   # the scanner misreads as a private repo name.
-  C:/Python314/python.exe "$scanner" --pre-push --allow-path "tests/test_module_size.py" || exit 1
+  # Likewise "scripts" is the venv dir name (.venv/Scripts on Windows) in these files.
+  C:/Python314/python.exe "$scanner" --pre-push \
+    --allow-path "tests/test_module_size.py" \
+    --allow-path "README.md" \
+    --allow-path "scripts/setup_pot_provider.py" \
+    --allow-path "src/config.py" \
+    --allow-path "src/pot_provider.py" \
+    --allow-path "tests/test_config.py" \
+    --allow-path ".githooks/pre-push" || exit 1
 else
   echo "pre-push: $scanner not found, public-history check skipped" >&2
 fi

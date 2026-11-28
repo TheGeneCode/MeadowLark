@@ -47,6 +47,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src import config as _config_mod
+from src.config import DENO_EXE_NAME
 from src.pot_provider import DenoWarmResult
 
 _SETUP_PATH = Path(__file__).resolve().parent.parent / "scripts" / "setup_pot_provider.py"
@@ -260,7 +261,7 @@ class TestResolveDeno:
 
     def test_prefers_venv_deno_when_present(self, tmp_path: Path) -> None:
         mod = _load_setup()
-        venv_deno = tmp_path / "deno.exe"
+        venv_deno = tmp_path / DENO_EXE_NAME
         venv_deno.write_text("")
 
         with (
@@ -274,7 +275,7 @@ class TestResolveDeno:
 
     def test_falls_back_to_path_when_venv_deno_absent(self, tmp_path: Path) -> None:
         mod = _load_setup()
-        missing = tmp_path / "nope" / "deno.exe"
+        missing = tmp_path / "nope" / DENO_EXE_NAME
 
         with (
             patch.object(mod, "_VENV_DENO", missing),
@@ -287,7 +288,7 @@ class TestResolveDeno:
 
     def test_returns_none_when_neither_found(self, tmp_path: Path) -> None:
         mod = _load_setup()
-        missing = tmp_path / "nope" / "deno.exe"
+        missing = tmp_path / "nope" / DENO_EXE_NAME
 
         with (
             patch.object(mod, "_VENV_DENO", missing),

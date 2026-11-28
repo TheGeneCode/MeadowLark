@@ -1,10 +1,22 @@
 """Tests for the ``tests/_vd_loader`` helpers that bind ``src.window_*`` modules."""
 
+import importlib.machinery
+import importlib.util
 import sys
+from pathlib import Path
 
 import pytest
 
-from tests._vd_loader import import_vid_module, owner_module, window_module
+from tests import _vd_loader
+from tests._vd_loader import (
+    MEADOWLARK_PYW,
+    MeadowlarkPywFinder,
+    import_vid_module,
+    install_meadowlark_finder,
+    meadowlark_spec,
+    owner_module,
+    window_module,
+)
 
 
 @pytest.fixture(scope="module")
@@ -116,3 +128,66 @@ def test_enabled_heights_patch_targets_differ_per_method(vd) -> None:
 @pytest.mark.parametrize("method", ["reload_settings", "_on_app_update_result", "do_updates"])
 def test_owner_module_settings_methods(vd, method: str) -> None:
     assert owner_module(vd, method).__name__ == "src.window_settings"
+
+
+_TRACKED = ("yt_dlp", "yt_dlp.utils", "src.download_executor", "src.ydl_utils", "vd")
+
+
+def _snapshot() -> tuple[dict, dict]:
+    mods = {n: sys.modules.get(n) for n in _TRACKED}
+    return mods, dict(_vd_loader._window_mods())
+
+
+def _assert_unchanged(before: tuple[dict, dict]) -> None:
+    mods, window = before
+    for n in _TRACKED:
+        assert sys.modules.get(n) is mods[n], n
+    assert _vd_loader._window_mods() == window
+    assert sys.modules["yt_dlp"].__spec__ is not None
+
+
+def test_failed_exec_restores_sys_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = tmp_path / "broken.pyw"
+    broken.write_text('raise RuntimeError("boom")\n', encoding="utf-8")
+    monkeypatch.setattr(_vd_loader, "MEADOWLARK_PYW", broken)
+    before = _snapshot()
+    with pytest.raises(RuntimeError, match="boom"):
+        import_vid_module()
+    _assert_unchanged(before)
+
+
+def test_failed_spec_build_restores_sys_modules(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(name: str) -> None:
+        msg = f"no spec for {name}"
+        raise ImportError(msg)
+
+    monkeypatch.setattr(_vd_loader, "meadowlark_spec", _boom)
+    before = _snapshot()
+    with pytest.raises(ImportError):
+        import_vid_module()
+    _assert_unchanged(before)
+
+
+def test_meadowlark_spec_works_without_pyw_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(importlib._bootstrap_external, "SOURCE_SUFFIXES", [".py"])  # pyright: ignore[reportAttributeAccessIssue]
+    assert importlib.util.spec_from_file_location("x", MEADOWLARK_PYW) is None
+    spec = meadowlark_spec("x")
+    assert isinstance(spec.loader, importlib.machinery.SourceFileLoader)
+    assert spec.origin == str(MEADOWLARK_PYW)
+
+
+def test_finder_only_claims_top_level_meadowlark() -> None:
+    finder = MeadowlarkPywFinder()
+    assert finder.find_spec("meadowlark", None) is not None
+    assert finder.find_spec("meadowlark.x", None) is None
+    assert finder.find_spec("other", None) is None
+    assert finder.find_spec("meadowlark", ["somepath"]) is None
+
+
+def test_finder_installed_once_at_end() -> None:
+    install_meadowlark_finder()
+    install_meadowlark_finder()
+    ours = [i for i, f in enumerate(sys.meta_path) if isinstance(f, MeadowlarkPywFinder)]
+    assert len(ours) == 1
+    path_finders = [i for i, f in enumerate(sys.meta_path) if f is importlib.machinery.PathFinder]
+    assert all(ours[0] > i for i in path_finders)

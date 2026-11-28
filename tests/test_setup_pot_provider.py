@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+from src.config import DENO_EXE_NAME, VENV_BIN_DIRNAME
 from src.pot_provider import DenoWarmResult
 
 if TYPE_CHECKING:
@@ -100,7 +101,7 @@ def test_resolve_deno_prefers_venv_deno_when_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup_mod = _load_setup()
-    venv_deno = tmp_path / "deno.exe"
+    venv_deno = tmp_path / DENO_EXE_NAME
     venv_deno.touch()
     monkeypatch.setattr(setup_mod, "_VENV_DENO", venv_deno)
     mock_which = MagicMock(return_value="/should/not/be/used")
@@ -117,7 +118,7 @@ def test_resolve_deno_falls_back_to_path_when_venv_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup_mod = _load_setup()
-    monkeypatch.setattr(setup_mod, "_VENV_DENO", tmp_path / "missing" / "deno.exe")
+    monkeypatch.setattr(setup_mod, "_VENV_DENO", tmp_path / "missing" / DENO_EXE_NAME)
     monkeypatch.setattr(setup_mod.shutil, "which", MagicMock(return_value="/usr/bin/deno"))
 
     assert setup_mod.resolve_deno() == "/usr/bin/deno"
@@ -128,7 +129,7 @@ def test_resolve_deno_returns_none_when_neither_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup_mod = _load_setup()
-    monkeypatch.setattr(setup_mod, "_VENV_DENO", tmp_path / "missing" / "deno.exe")
+    monkeypatch.setattr(setup_mod, "_VENV_DENO", tmp_path / "missing" / DENO_EXE_NAME)
     monkeypatch.setattr(setup_mod.shutil, "which", MagicMock(return_value=None))
 
     assert setup_mod.resolve_deno() is None
@@ -179,7 +180,7 @@ def test_main_already_installed_skips_install_but_still_warms(
     setup_mod = _load_setup()
     server_dir = tmp_path / "server"
     (server_dir / "node_modules").mkdir(parents=True)
-    deno = tmp_path / "denohome" / "deno.exe"
+    deno = tmp_path / "denohome" / DENO_EXE_NAME
     monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
     monkeypatch.setattr(setup_mod, "resolve_deno", lambda: str(deno))
     mock_run = MagicMock()
@@ -202,7 +203,7 @@ def test_main_force_reinstalls_even_when_node_modules_present(
     setup_mod = _load_setup()
     server_dir = tmp_path / "server"
     (server_dir / "node_modules").mkdir(parents=True)
-    deno = tmp_path / "denohome" / "deno.exe"
+    deno = tmp_path / "denohome" / DENO_EXE_NAME
     monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
     monkeypatch.setattr(setup_mod, "resolve_deno", lambda: str(deno))
     mock_run = MagicMock(return_value=MagicMock(returncode=0))
@@ -240,6 +241,22 @@ def test_main_returns_2_when_deno_unresolvable(
     mock_warm.assert_not_called()
 
 
+def test_main_deno_missing_message_names_platform_venv_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    setup_mod = _load_setup()
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
+    monkeypatch.setattr(setup_mod, "resolve_deno", lambda: None)
+
+    setup_mod.main([])
+
+    assert f".venv/{VENV_BIN_DIRNAME}/{DENO_EXE_NAME}" in capsys.readouterr().err
+
+
 def test_main_returns_install_returncode_and_skips_warm_on_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -270,7 +287,7 @@ def test_main_fresh_install_success_funnels_into_same_warm_call(
     setup_mod = _load_setup()
     server_dir = tmp_path / "server"
     server_dir.mkdir()  # node_modules absent -> install path taken
-    deno = tmp_path / "denohome" / "deno.exe"
+    deno = tmp_path / "denohome" / DENO_EXE_NAME
     monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
     monkeypatch.setattr(setup_mod, "resolve_deno", lambda: str(deno))
     monkeypatch.setattr(
@@ -302,7 +319,7 @@ def test_main_warms_with_the_deno_that_was_actually_resolved(
     setup_mod = _load_setup()
     server_dir = tmp_path / "server"
     server_dir.mkdir()  # node_modules absent -> install path taken
-    path_deno = tmp_path / "elsewhere" / "on-path" / "deno.exe"  # NOT under .venv
+    path_deno = tmp_path / "elsewhere" / "on-path" / DENO_EXE_NAME  # NOT under .venv
     monkeypatch.setattr(setup_mod, "resolve_server_dir", lambda: server_dir)
     monkeypatch.setattr(setup_mod, "resolve_deno", lambda: str(path_deno))
     monkeypatch.setattr(

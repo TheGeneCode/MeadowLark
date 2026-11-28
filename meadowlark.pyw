@@ -40,7 +40,6 @@ import sys
 from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
-from os import startfile
 from pathlib import Path
 
 from hurry.filesize import size
@@ -70,15 +69,17 @@ from src import qyt
 from src.config import (
     ALWAYS_ON_TOP,
     ARCHIVE_PATH,
+    DENO_EXECUTABLE,
+    DENO_EXPECTED_PATH,
     LABEL_READY_TEXT,
     LIVE_QUEUE_CHECK_INTERVAL_MINUTES,
     LIVE_QUEUE_FILE,
     PENDING_QUEUE_FILE,
     PODCAST_AUTO_CHECK,
-    VENV_SCRIPTS_DIR,
     VIDEO_STORAGE_DIR,
 )
 from src.dict_utils import merge_dicts_recursive
+from src.desktop_open import open_local_path
 from src.failed_downloads_dialog import FailedDownloadsDialog
 from src.first_run_wizard import FirstRunWizard, needs_first_run
 from src.logging_utils import init_app_logging, log_exception
@@ -190,9 +191,7 @@ class MyWindow(
         self._refresh_pending_button()
 
         QShortcut(QKeySequence("Ctrl+H"), self).activated.connect(self._show_history)
-        QShortcut(QKeySequence("Ctrl+U"), self).activated.connect(
-            self._start_app_update_check
-        )
+        QShortcut(QKeySequence("Ctrl+U"), self).activated.connect(self._start_app_update_check)
 
         self.live_queue_log.connect(self.handle_log_entry)
 
@@ -230,9 +229,7 @@ class MyWindow(
         if PODCAST_AUTO_CHECK:
             self._schedule_hourly_podcast_checks()
 
-    def _handle_playlist_dialog(
-        self, urls: list, source: str
-    ) -> tuple[dict, str] | None:
+    def _handle_playlist_dialog(self, urls: list, source: str) -> tuple[dict, str] | None:
         """
         Handle the range dialog for an individual playlist dropped on a non-playlist target.
 
@@ -466,9 +463,7 @@ class MyWindow(
 
         total = smoothed.total
         speed = smoothed.speed or 0
-        output = (
-            f"{size(smoothed.downloaded)} of {size(total or 0)} at {size(int(speed))}/s"
-        )
+        output = f"{size(smoothed.downloaded)} of {size(total or 0)} at {size(int(speed))}/s"
         if smoothed.eta is not None:
             output += f" | ETA: {timedelta(seconds=round(smoothed.eta))}"
         self.labelOutput.setText(output)
@@ -519,9 +514,7 @@ class MyWindow(
     class _AppUpdateWorker(QObject):
         """Worker that checks GitHub Releases for a newer app version off the GUI thread."""
 
-        finished = pyqtSignal(
-            bool, str, str
-        )  # (update_available, latest_tag, download_url)
+        finished = pyqtSignal(bool, str, str)  # (update_available, latest_tag, download_url)
 
         def run(self) -> None:
             update_available, tag, url = is_app_update_available()
@@ -651,16 +644,11 @@ class MyWindow(
             super().closeEvent(event)
 
     def _on_session_commit(self, manager: QSessionManager) -> None:
-        logger.error(
-            "SHUTDOWN: App closed by OS session event (hibernate/shutdown/logoff)"
-        )
+        logger.error("SHUTDOWN: App closed by OS session event (hibernate/shutdown/logoff)")
 
 
 if __name__ == "__main__":
     init_app_logging()  # first: anything logged before this goes to stderr, not error_log.txt
-    _storage = Path(VIDEO_STORAGE_DIR)
-    if _storage.exists():
-        startfile(str(_storage))  # noqa: S606
     if getattr(sys, "frozen", False):
         dirname = Path(sys._MEIPASS)  # type: ignore[attr-defined]
     else:
@@ -671,6 +659,10 @@ if __name__ == "__main__":
     app.setStyle("Fusion")
     app.setWindowIcon(QIcon("icons:meadowlark.png"))
     app.setQuitOnLastWindowClosed(True)
+    # After QApplication: QDesktopServices needs a QGuiApplication instance.
+    _storage = Path(VIDEO_STORAGE_DIR)
+    if _storage.exists():
+        open_local_path(_storage)
 
     # Every blocking startup probe runs BEFORE window.show(). Explorer creates the
     # taskbar button on first show and asks the window for its icon (WM_GETICON); a GUI
@@ -684,12 +676,11 @@ if __name__ == "__main__":
             "FFmpeg is not installed or not on PATH.\nAudio and podcast downloads will fail.",
         )
 
-    deno_exe = Path(VENV_SCRIPTS_DIR) / "deno.exe"
-    if not deno_exe.exists():
+    if DENO_EXECUTABLE is None:
         if getattr(sys, "frozen", False):
-            _deno_msg = f"Deno not found at {deno_exe}.\nYouTube downloads may fail."
+            _deno_msg = f"Deno not found at {DENO_EXPECTED_PATH}.\nYouTube downloads may fail."
         else:
-            _deno_msg = f"Deno not found at {deno_exe}.\nRun `uv sync` to install it."
+            _deno_msg = f"Deno not found at {DENO_EXPECTED_PATH}.\nRun `uv sync` to install it."
         QMessageBox.warning(None, "Deno not found", _deno_msg)
 
     _pot = check_pot_provider()

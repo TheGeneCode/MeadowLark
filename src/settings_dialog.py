@@ -362,7 +362,9 @@ def _make_combo_row(
 
 
 def _get_windows_release() -> str:
-    if platform.system() == "Windows" and sys.getwindowsversion().build >= 22000:
+    # sys.platform (not platform.system()) so pyright narrows the branch and a Linux/macOS
+    # type-check does not flag sys.getwindowsversion -- see docs/plans/done/ci-os-test-matrix.md.
+    if sys.platform == "win32" and sys.getwindowsversion().build >= 22000:
         return "11"
     return platform.release()
 

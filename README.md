@@ -38,6 +38,7 @@ A simple desktop app for downloading videos, playlists, and podcasts from YouTub
 - [Pending Downloads](#pending-downloads)
 - [Updates](#updates)
 - [Developer Setup](#developer-setup)
+  - [Linux and macOS (experimental, from source)](#linux-and-macos-experimental-from-source)
 - [Environment Variable Reference](#environment-variable-reference)
 
 ---
@@ -359,7 +360,16 @@ uv run python meadowlark.pyw
 
 - **Python ≥ 3.11** and **[uv](https://docs.astral.sh/uv/getting-started/installation/)**
 - **FFmpeg** — required for audio/podcast downloads. Install via [ffmpeg.org](https://ffmpeg.org/download.html) or a package manager, and make sure it's on `PATH`.
-- **Deno** — auto-installed into `.venv/Scripts` when you run `uv sync`.
+- **Deno** — auto-installed into `.venv/Scripts` (`.venv/bin/deno` on Linux/macOS) when you run `uv sync`.
+
+### Linux and macOS (experimental, from source)
+
+- Run with `uv run python meadowlark.pyw`.
+- FFmpeg from the package manager: `apt install ffmpeg` / `brew install ffmpeg`.
+- On Linux, Qt needs `libegl1 libxkbcommon0 libxcb-cursor0 libgl1 libdbus-1-3`.
+- Deno lands in `.venv/bin/deno`; then run `uv run python scripts/setup_pot_provider.py`.
+- Settings live in `~/.config/MeadowLark/.env` (Linux, honours `$XDG_CONFIG_HOME`) or `~/Library/Application Support/MeadowLark/.env` (macOS).
+- Keep-awake falls back to a warning when no session bus/`caffeinate` is available.
 
 ---
 
@@ -371,7 +381,7 @@ YouTube gates 1080p (and higher) video streams behind a per-video **GVS PO token
 unable to download video data: HTTP Error 403: Forbidden
 ```
 
-MeadowLark mints the token with the **[bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)** plugin running in **script (Deno) mode**. The plugin is a pinned dependency (installed by `uv sync`), and the Deno runtime is auto-installed into `.venv/Scripts`. The provider's generate script is **vendored** into the repo under `vendor/bgutil-pot-provider/server` (pinned to the same version as the plugin); its Node dependencies (`node_modules`) are generated once by `scripts/setup_pot_provider.py`.
+MeadowLark mints the token with the **[bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)** plugin running in **script (Deno) mode**. The plugin is a pinned dependency (installed by `uv sync`), and the Deno runtime is auto-installed into `.venv/Scripts` (`.venv/bin/deno` on Linux/macOS). The provider's generate script is **vendored** into the repo under `vendor/bgutil-pot-provider/server` (pinned to the same version as the plugin); its Node dependencies (`node_modules`) are generated once by `scripts/setup_pot_provider.py`.
 
 ### The token is necessary but not sufficient: the ~1 MB cutoff
 
@@ -397,7 +407,7 @@ On launch MeadowLark probes the provider and, if anything is missing, shows a **
 | Component | Where |
 |---|---|
 | Provider plugin | importable `yt_dlp_plugins.extractor.getpot_bgutil_script` (from `uv sync`) |
-| Deno runtime ≥ 2.4.3 | `deno.exe` in `.venv/Scripts` (from `uv sync`) |
+| Deno runtime ≥ 2.4.3 | `deno.exe` in `.venv/Scripts` (`.venv/bin/deno` on Linux/macOS; from `uv sync`) |
 | Generate script | `{server_home}/src/generate_once.ts` |
 | Script dependencies | `{server_home}/node_modules` |
 
@@ -452,7 +462,7 @@ Set `VID_DL_YTDLP_VERBOSE=true` to capture yt-dlp's own diagnostic stream to `re
 
 ## Environment Variable Reference
 
-Advanced users can override defaults by editing the `.env` file in `AppData\Roaming\MeadowLark\.env`. Most settings are easier to change through the Settings dialog.
+Advanced users can override defaults by editing the `.env` file in `AppData\Roaming\MeadowLark\.env` (`~/.config/MeadowLark/.env` on Linux, `~/Library/Application Support/MeadowLark/.env` on macOS). Most settings are easier to change through the Settings dialog.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -462,7 +472,7 @@ Advanced users can override defaults by editing the `.env` file in `AppData\Roam
 | `VID_DL_ERROR_LOG` | `error_log.txt` | Error log file path |
 | `VID_DL_HISTORY_LOG` | `history_log.txt` | Download history log path |
 | `VID_DL_RESOURCES_DIR` | `resources` | Resources directory |
-| `VID_DL_VENV_SCRIPTS` | `.venv/Scripts` | Virtual environment Scripts directory |
+| `VID_DL_VENV_SCRIPTS` | `.venv/Scripts` (Windows), `.venv/bin` (Linux/macOS) | Virtual environment Scripts directory |
 | `VID_DL_HTTP_TIMEOUT` | `120` | yt-dlp HTTP timeout (seconds) |
 | `VID_DL_SOCKET_TIMEOUT` | `120` | yt-dlp socket timeout (seconds) |
 | `VID_DL_HTTP_REQUEST_TIMEOUT` | `5` | External API request timeout (seconds) |

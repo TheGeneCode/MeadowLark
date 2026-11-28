@@ -191,6 +191,10 @@ def test_release_at_from_timestamp_negative_pre_1970() -> None:
     assert release_at_from_timestamp(-86400.0) is None
 
 
+def test_release_at_from_timestamp_negative_fraction() -> None:
+    assert release_at_from_timestamp(-0.5) is None
+
+
 def test_release_at_from_timestamp_nan_returns_none() -> None:
     assert release_at_from_timestamp(float("nan")) is None
 

@@ -4,10 +4,14 @@ Shared meadowlark.pyw module-loader shim.
 Used by tests needing a real ``MyWindow`` bound to a stubbed ``yt_dlp``.
 """
 
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import sys
 import types
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 
 def _restore_module(name: str, mod: types.ModuleType | None) -> None:
@@ -44,10 +48,55 @@ def _window_mods() -> dict[str, types.ModuleType]:
     }
 
 
-def import_vid_module():
-    # src.playlist_entry needs the real yt_dlp.extractor tree, which the fake below lacks;
-    # cache it under the real package so meadowlark.pyw's import of it reuses that.
-    importlib.import_module("src.playlist_entry")
+MEADOWLARK_PYW: Final[Path] = Path(__file__).resolve().parent.parent / "meadowlark.pyw"
+
+
+def meadowlark_spec(name: str) -> importlib.machinery.ModuleSpec:
+    """
+    Return a spec that loads meadowlark.pyw as module *name* on every OS.
+
+    ``.pyw`` is in importlib.machinery.SOURCE_SUFFIXES only when os.name == "nt", so
+    without an explicit loader spec_from_file_location returns None on Linux/macOS.
+    Reads MEADOWLARK_PYW at call time so tests can point it at a broken file.
+    """
+    path = MEADOWLARK_PYW
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    if spec is None:  # unreachable with an explicit loader; keeps the type non-Optional
+        msg = f"cannot build a module spec for {path}"
+        raise ImportError(msg)
+    return spec
+
+
+class MeadowlarkPywFinder(importlib.abc.MetaPathFinder):
+    """Resolve top-level ``import meadowlark`` to meadowlark.pyw where .pyw is no source suffix."""
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: types.ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        """Return the meadowlark.pyw spec for top-level ``meadowlark``; None otherwise."""
+        del target  # MetaPathFinder protocol parameter; unused
+        if fullname != "meadowlark" or path is not None:
+            return None
+        return meadowlark_spec(fullname)
+
+
+def install_meadowlark_finder() -> None:
+    """
+    Append one MeadowlarkPywFinder to the END of sys.meta_path (idempotent).
+
+    Appending after PathFinder leaves Windows unchanged: there PathFinder finds the
+    .pyw first and this finder is never consulted.
+    """
+    if not any(isinstance(f, MeadowlarkPywFinder) for f in sys.meta_path):
+        sys.meta_path.append(MeadowlarkPywFinder())
+
+
+def _make_fake_yt_dlp() -> tuple[types.ModuleType, types.ModuleType]:
+    """Build the stub ``yt_dlp`` package and its ``yt_dlp.utils`` (not yet installed)."""
     fake = types.ModuleType("yt_dlp")
 
     class _Dummy:
@@ -78,39 +127,57 @@ def import_vid_module():
     utils_mod.DownloadError = DownloadError
     utils_mod.ExtractorError = ExtractorError
     utils_mod.MaxDownloadsReached = MaxDownloadsReached
+    return fake, utils_mod
 
-    old_yt_dlp = sys.modules.get("yt_dlp")
-    old_yt_dlp_utils = sys.modules.get("yt_dlp.utils")
-    old_src_download_executor = sys.modules.get("src.download_executor")
-    old_src_ydl_utils = sys.modules.get("src.ydl_utils")
+
+# Entries import_vid_module swaps or pops for the duration of one load.
+_SWAPPED_MODULES = ("yt_dlp", "yt_dlp.utils", "src.download_executor", "src.ydl_utils")
+
+
+def import_vid_module(*, preimport: tuple[str, ...] = ("src.playlist_entry",)) -> types.ModuleType:
+    """
+    Load meadowlark.pyw as module ``vd`` against a stubbed ``yt_dlp``; restore sys.modules.
+
+    Invariant: nothing mutates sys.modules before the ``try``, and the ``finally`` restores
+    every swapped entry (plus ``vd`` itself when loading fails). A leak here surfaces as
+    unrelated failures in later test files, never in the one that leaked.
+    """
+    # src.playlist_entry needs the real yt_dlp.extractor tree, which the fake below lacks;
+    # cache it under the real package so meadowlark.pyw's import of it reuses that.
+    for name in preimport:
+        importlib.import_module(name)
+    fake, utils_mod = _make_fake_yt_dlp()
+    saved = {n: sys.modules.get(n) for n in (*_SWAPPED_MODULES, "vd")}
     # src.window_* mixins must be re-imported under the fake yt_dlp too (window_base has no
     # yt_dlp dependency, so it is shared).
     old_window_mods = _window_mods()
-    sys.modules["yt_dlp"] = fake
-    sys.modules["yt_dlp.utils"] = utils_mod
-    sys.modules.pop("src.download_executor", None)
-    sys.modules.pop("src.ydl_utils", None)
-    for n in old_window_mods:
-        sys.modules.pop(n, None)
-
-    path = str(Path(__file__).parent.parent / "meadowlark.pyw")
-    repo_root = str(Path(path).parent)
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
-
-    spec = importlib.util.spec_from_file_location("vd", path)
-    vd = importlib.util.module_from_spec(spec)
-    sys.modules["vd"] = vd
+    loaded = False
     try:
+        sys.modules["yt_dlp"] = fake
+        sys.modules["yt_dlp.utils"] = utils_mod
+        sys.modules.pop("src.download_executor", None)
+        sys.modules.pop("src.ydl_utils", None)
+        for n in old_window_mods:
+            sys.modules.pop(n, None)
+
+        repo_root = str(MEADOWLARK_PYW.parent)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+
+        spec = meadowlark_spec("vd")
+        vd = importlib.util.module_from_spec(spec)
+        sys.modules["vd"] = vd
+        assert spec.loader is not None  # meadowlark_spec always sets a loader
         spec.loader.exec_module(vd)
         # Capture the mixin modules vd was built against before sys.modules is restored, so
         # tests can patch the globals moved methods actually read (see owner_module).
         vars(vd)["_window_modules"] = _window_mods()
+        loaded = True
     finally:
-        _restore_module("yt_dlp", old_yt_dlp)
-        _restore_module("yt_dlp.utils", old_yt_dlp_utils)
-        _restore_module("src.download_executor", old_src_download_executor)
-        _restore_module("src.ydl_utils", old_src_ydl_utils)
+        for n in _SWAPPED_MODULES:
+            _restore_module(n, saved[n])
+        if not loaded:
+            _restore_module("vd", saved["vd"])
         new_window_names = [n for n in _window_mods() if n not in old_window_mods]
         src_pkg = sys.modules.get("src")
         for n in new_window_names:
