@@ -2,12 +2,15 @@
 
 import http
 import re
+import sys
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
 import requests
 import yt_dlp
+
+from .release_assets import pick_download_url
 
 
 def _resolve_app_version() -> str:
@@ -129,15 +132,22 @@ def get_latest_app_release() -> dict | None:
         return None
 
 
-def is_app_update_available() -> tuple[bool, str | None, str | None]:
+def is_app_update_available(
+    platform: str | None = None,
+) -> tuple[bool, str | None, str | None]:
     """
     Check whether a newer app version is available on GitHub.
 
+    Args:
+        platform: ``sys.platform`` value to pick the asset for; defaults to the running one.
+
     Returns:
         Tuple of (update_available, latest_tag_name, download_url).
-        download_url is the first .exe asset URL, falling back to the release html_url.
+        download_url is the release asset for the running platform (see
+        src/release_assets.py), falling back to the release html_url.
         Returns (False, None, None) on any API failure.
     """
+    platform = sys.platform if platform is None else platform
     release = get_latest_app_release()
     if release is None:
         return False, None, None
@@ -149,10 +159,6 @@ def is_app_update_available() -> tuple[bool, str | None, str | None]:
     if not (current and latest) or latest <= current:
         return False, None, None
 
-    assets: list[dict] = release.get("assets", [])
-    exe_asset = next((a for a in assets if a.get("name", "").endswith(".exe")), None)
-    download_url: str = (
-        exe_asset["browser_download_url"] if exe_asset else release.get("html_url", "")
-    )
+    download_url = pick_download_url(release, platform)
 
     return True, tag, download_url

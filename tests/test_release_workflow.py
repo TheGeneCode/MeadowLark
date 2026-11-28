@@ -17,7 +17,10 @@ from pathlib import Path
 
 import pytest
 
+from src.release_assets import PLATFORM_ASSETS, WINDOWS_INSTALLER
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+_SETUP_ISS = _REPO_ROOT / "installer" / "setup.iss"
 
 _WORKFLOWS = _REPO_ROOT / ".github" / "workflows"
 _RELEASE = _WORKFLOWS / "release.yml"
@@ -216,6 +219,31 @@ def test_release_publishes_checksum_and_attestation() -> None:
     assert "actions/attest-build-provenance@" in text
     assert ".exe.sha256" in text
     assert "body_path: release_notes.md" in text
+
+
+def test_release_windows_asset_names_match_updater_constant() -> None:
+    text = _RELEASE.read_text(encoding="utf-8")
+    assert f"installer_output/{WINDOWS_INSTALLER.glob}" in text
+    assert f"installer_output/{WINDOWS_INSTALLER.glob}.sha256" in text
+    assert f'"{WINDOWS_INSTALLER.prefix}$env:VERSION{WINDOWS_INSTALLER.suffix}"' in text
+
+
+def test_setup_iss_output_name_matches_updater_constant() -> None:
+    text = _SETUP_ISS.read_text(encoding="utf-8")
+    assert f"OutputBaseFilename={WINDOWS_INSTALLER.prefix}{{#AppVersion}}" in text
+
+
+def test_every_published_platform_has_an_updater_asset() -> None:
+    """
+    A published asset prefix must appear in release.yml as the updater's full glob.
+
+    Item C: assert MACOS_APP_ZIP.glob and its .sha256 are uploaded.
+    """
+    text = _RELEASE.read_text(encoding="utf-8")
+    for asset in PLATFORM_ASSETS.values():
+        if asset.prefix in text:
+            forms = (asset.glob, asset.filename("$env:VERSION"), asset.filename("${VERSION}"))
+            assert any(form in text for form in forms), asset
 
 
 def test_ffmpeg_bump_pr_is_gated_on_smoke() -> None:

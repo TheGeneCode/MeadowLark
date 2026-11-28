@@ -235,10 +235,44 @@ def test_is_app_update_available_detects_newer_version() -> None:
         patch("src.version_utils.APP_VERSION", "0.1.0"),
         patch("src.version_utils.get_latest_app_release", return_value=release),
     ):
-        available, tag, url = is_app_update_available()
+        available, tag, url = is_app_update_available(platform="win32")
     assert available is True
     assert tag == "v99.9.9"
     assert url == "https://example.com/setup.exe"
+
+
+def _all_assets_release() -> dict:
+    names = [
+        "MeadowLark-Setup-99.9.9.exe",
+        "MeadowLark-Setup-99.9.9.exe.sha256",
+        "MeadowLark-macOS-99.9.9.zip",
+        "MeadowLark-macOS-99.9.9.zip.sha256",
+    ]
+    return {
+        "tag_name": "v99.9.9",
+        "html_url": "https://github.com/TheGeneCode/MeadowLark/releases/tag/v99.9.9",
+        "assets": [{"name": n, "browser_download_url": f"https://example.com/{n}"} for n in names],
+    }
+
+
+def test_is_app_update_available_offers_macos_zip_on_darwin() -> None:
+    with (
+        patch("src.version_utils.APP_VERSION", "0.1.0"),
+        patch("src.version_utils.get_latest_app_release", return_value=_all_assets_release()),
+    ):
+        result = is_app_update_available(platform="darwin")
+    assert result == (True, "v99.9.9", "https://example.com/MeadowLark-macOS-99.9.9.zip")
+
+
+def test_is_app_update_available_defaults_to_sys_platform() -> None:
+    release = _all_assets_release()
+    with (
+        patch("src.version_utils.APP_VERSION", "0.1.0"),
+        patch("src.version_utils.get_latest_app_release", return_value=release),
+        patch("src.version_utils.sys.platform", "linux"),
+    ):
+        _, _, url = is_app_update_available()
+    assert url == release["html_url"]
 
 
 def test_is_app_update_available_falls_back_to_html_url_when_no_exe_asset() -> None:
@@ -251,7 +285,7 @@ def test_is_app_update_available_falls_back_to_html_url_when_no_exe_asset() -> N
         patch("src.version_utils.APP_VERSION", "0.1.0"),
         patch("src.version_utils.get_latest_app_release", return_value=release),
     ):
-        available, tag, url = is_app_update_available()
+        available, tag, url = is_app_update_available(platform="win32")
     assert available is True
     assert url == "https://github.com/TheGeneCode/MeadowLark/releases/tag/v99.9.9"
 
