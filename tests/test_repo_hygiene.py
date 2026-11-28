@@ -1,5 +1,6 @@
 """Guards that private or per-developer files never become tracked again."""
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,6 +9,26 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _GIT = shutil.which("git")
+
+# scripts/ is gitignored wholesale (`scripts/*`) with per-file `!` re-includes, so a new
+# script a test or workflow needs is silently left out of `git add .` until it gets its
+# own negation -- passing locally, FileNotFoundError on CI's clean checkout.
+_WORKFLOW_SCRIPT_RUN = re.compile(r"scripts/([\w.-]+\.(?:py|ps1|sh))")
+# Tests load scripts by path (`/ "scripts" / <name>`) or via conftest's import_script.
+# Scoped to path-building code, not prose, so docstrings and fake fixture paths don't match.
+_TEST_SCRIPT_LOAD = re.compile(r"/ \"scripts\" / \"([\w.-]+)\"|import_script\(\"([\w.-]+)\"\)")
+# Local-only on purpose; its test skips when the file is absent.
+_LOCAL_ONLY_SCRIPTS = frozenset({"release.ps1"})
+
+
+def _scripts_needed_on_clean_checkout() -> list[str]:
+    names: set[str] = set()
+    for workflow in (_REPO_ROOT / ".github" / "workflows").glob("*.yml"):
+        names.update(_WORKFLOW_SCRIPT_RUN.findall(workflow.read_text(encoding="utf-8")))
+    for test_file in (_REPO_ROOT / "tests").glob("*.py"):
+        for groups in _TEST_SCRIPT_LOAD.findall(test_file.read_text(encoding="utf-8")):
+            names.update(name for name in groups if name)
+    return sorted(names - _LOCAL_ONLY_SCRIPTS)
 
 
 def _git(*args: str, check: bool) -> subprocess.CompletedProcess[str]:
@@ -50,6 +71,22 @@ def test_vscode_settings_ignored_and_not_tracked() -> None:
         "rules that every cloner would inherit."
     )
     assert _tracked(".vscode/settings.json") == ""
+
+
+def test_script_reference_scan_finds_known_scripts() -> None:
+    # Guards the scan below against going vacuous if a regex stops matching.
+    needed = _scripts_needed_on_clean_checkout()
+    assert {"ffmpeg_pin.py", "setup_pot_provider.py", "make_social_preview.py"} <= set(needed)
+
+
+@pytest.mark.parametrize("name", _scripts_needed_on_clean_checkout())
+def test_scripts_used_by_ci_are_not_gitignored(name: str) -> None:
+    path = f"scripts/{name}"
+    assert (_REPO_ROOT / path).is_file(), f"{path} is referenced but missing"
+    assert not _is_ignored(path), (
+        f"{path} is loaded by a test or workflow but matched by .gitignore's scripts/* -- "
+        f"add `!{path}` there or CI's clean checkout won't have it."
+    )
 
 
 @pytest.mark.parametrize("path", ["docs/screenshot.png", "docs/social-preview.png"])
