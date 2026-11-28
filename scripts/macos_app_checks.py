@@ -24,6 +24,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 
 from src.app_env import APPDATA_DIR  # noqa: E402
 from src.config import DENO_EXE_NAME  # noqa: E402
+from src.node_modules_layout import escaping_links  # noqa: E402
 from src.platform_runtime import HOMEBREW_BIN_DIRS  # noqa: E402
 from src.pot_provider import check_pot_provider  # noqa: E402
 from src.self_test import (  # noqa: E402
@@ -76,6 +77,18 @@ def native_module_problems(files: Sequence[Path]) -> list[str]:
     if nodes and not any("darwin-arm64" in f.name.lower() for f in nodes):
         problems.append("no *.node named *darwin-arm64* (the @swc/core binding is missing)")
     return problems
+
+
+def split_tree_problems(links: Sequence[Path]) -> list[str]:
+    """Flag links that leave the resolved server home (BUNDLE split it across two roots)."""
+    if not links:
+        return []
+    first = links[0]
+    msg = (
+        f"{len(links)} links leave the resolved {SERVER_DIRNAME} (first: {first} -> "
+        f"{first.resolve()}); Deno's --allow-read covers only that tree, see keep_tree_as_data"
+    )
+    return [msg]
 
 
 def arch_problems(files: Sequence[Path], archs_of: Callable[[Path], str]) -> list[str]:
@@ -198,6 +211,7 @@ def cmd_bundle(args: argparse.Namespace) -> int:
     else:
         print(f"server home: {server_home} -> {Path(server_home).resolve()}")
         _check_native_modules(server_home, problems)
+        problems.extend(split_tree_problems(escaping_links(server_home)))
     _check_deno(app, problems)
     _check_plugin_file(app, problems)
     # `check_pot_provider` imports the plugin in THIS (host) interpreter, so its

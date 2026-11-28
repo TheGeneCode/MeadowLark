@@ -74,6 +74,19 @@ def test_arch_problems() -> None:
     assert "odd.node" in problems[0]
 
 
+def test_split_tree_problems_empty_when_tree_is_whole() -> None:
+    assert _load().split_tree_problems([]) == []
+
+
+def test_split_tree_problems_names_count_first_link_and_fix() -> None:
+    first = Path("/A.app/Contents/Frameworks/bgutil-server/node_modules/jsdom")
+    problems = _load().split_tree_problems([first, Path("/b")])
+    assert len(problems) == 1
+    assert problems[0].startswith("2 links leave the resolved bgutil-server")
+    assert str(first) in problems[0]
+    assert "keep_tree_as_data" in problems[0]
+
+
 def test_find_server_home_prefers_frameworks_then_resources(tmp_path: Path) -> None:
     mod = _load()
     app = tmp_path / "MeadowLark.app"

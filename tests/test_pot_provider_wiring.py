@@ -520,6 +520,21 @@ class TestSpecBundlesProviderAndServer:
         assert "raise SystemExit" in spec_text
         assert "setup_pot_provider.py --force" in spec_text
 
+    def test_spec_keeps_macos_server_tree_whole(self) -> None:
+        """
+        On macOS the server tree is forced to DATA so BUNDLE does not split it.
+
+        A split puts JS in Contents/Resources and *.node in Contents/Frameworks; Deno's
+        --allow-read then covers only one half and the PO-token script dies NotCapable.
+        """
+        spec_text = _SPEC_PATH.read_text(encoding="utf-8")
+        assert "(str(SERVER_DIR), SERVER_DEST)" in spec_text
+        call = "a.binaries, a.datas = keep_tree_as_data(a.binaries, a.datas, SERVER_DEST)"
+        assert f"if IS_MACOS:\n    {call}" in spec_text
+        # Must run after Analysis (which reclassifies) and before COLLECT consumes the TOCs.
+        assert spec_text.index("a = Analysis(") < spec_text.index(call)
+        assert spec_text.index(call) < spec_text.index("coll = COLLECT(")
+
     def test_spec_copies_provider_package_metadata(self) -> None:
         """
         Assert the spec re-exposes the plugin's package metadata.

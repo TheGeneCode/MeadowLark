@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 sys.path.insert(0, SPECPATH)  # noqa: F821 -- SPECPATH is injected by PyInstaller
 from src.config import deno_exe_name  # noqa: E402
-from src.node_modules_layout import linked_entries  # noqa: E402
+from src.node_modules_layout import keep_tree_as_data, linked_entries  # noqa: E402
 
 # Off again before copy_metadata runs: with the repo root first on sys.path, importlib.metadata
 # picks up a stale local meadowlark.egg-info instead of the installed dist-info.
@@ -34,6 +34,7 @@ PLUGIN_DIR = Path(_plugin.origin).parent
 # flattens them, and Deno then cannot resolve packages in the frozen app. File links (POSIX
 # .bin/<cmd> shims, which hoisted still writes) are copied as files and are not reported.
 SERVER_DIR = Path("vendor/bgutil-pot-provider/server")
+SERVER_DEST = "bgutil-server"
 _links = linked_entries(SERVER_DIR / "node_modules")
 if _links:
     raise SystemExit(
@@ -62,7 +63,7 @@ a = Analysis(
         # Under the package name in sys._MEIPASS (a sys.path entry): yt-dlp's PluginFinder only
         # resolves `yt_dlp_plugins` from a real `<sys.path entry>/yt_dlp_plugins/` directory.
         (str(PLUGIN_DIR), "yt_dlp_plugins/extractor"),
-        (str(SERVER_DIR), "bgutil-server"),
+        (str(SERVER_DIR), SERVER_DEST),
     ],
     hiddenimports=[
         *collect_submodules("yt_dlp"),
@@ -80,6 +81,11 @@ a = Analysis(
     excludes=[],
     noarchive=False,
 )
+
+# macOS: keep the server one physical tree (see keep_tree_as_data) or Deno's read grant
+# misses the half BUNDLE relocates. Windows has no split, so its build stays as is.
+if IS_MACOS:
+    a.binaries, a.datas = keep_tree_as_data(a.binaries, a.datas, SERVER_DEST)
 
 pyz = PYZ(a.pure, a.zipped_data)
 
