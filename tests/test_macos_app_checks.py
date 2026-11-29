@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
 
 _SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "macos_app_checks.py"
 _STATE = Path("/Users/runner/Library/Application Support/MeadowLark")
+_FRAMEWORKS = "/A.app/Contents/Frameworks"
 
 
 def _load() -> types.ModuleType:
@@ -34,7 +36,8 @@ def _good_report() -> dict[str, object]:
         "history_log_path": str(_STATE / "history_log.txt"),
         "resources_dir": str(_STATE / "resources"),
         "archive_path": str(_STATE / "resources" / "archive.txt"),
-        "ffmpeg": "/opt/homebrew/bin/ffmpeg",
+        "meipass": _FRAMEWORKS,
+        "ffmpeg": f"{_FRAMEWORKS}/ffmpeg",
     }
 
 
@@ -115,23 +118,41 @@ def test_self_test_env_is_launchd_minimal() -> None:
 
 
 def test_self_test_report_ok() -> None:
-    problems = _load().self_test_problems(_good_report(), state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems(
+        _good_report(), state_root=_STATE, require_bundled_ffmpeg=True
+    )
     assert problems == []
 
 
 def test_self_test_report_flags_cwd_relative_state() -> None:
     report = _good_report() | {"error_log_path": "/error_log.txt"}
-    problems = _load().self_test_problems(report, state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=True)
     assert len(problems) == 1
     assert "error_log_path" in problems[0]
 
 
-def test_self_test_report_flags_non_homebrew_ffmpeg() -> None:
+def test_self_test_requires_bundled_ffmpeg() -> None:
     mod = _load()
-    for ffmpeg in ("/usr/bin/ffmpeg", None):
+    for ffmpeg in ("/opt/homebrew/bin/ffmpeg", None):
         report = _good_report() | {"ffmpeg": ffmpeg}
-        assert mod.self_test_problems(report, state_root=_STATE, require_ffmpeg=True)
-        assert mod.self_test_problems(report, state_root=_STATE, require_ffmpeg=False) == []
+        assert mod.self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=True)
+        assert mod.self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=False) == []
+
+
+def test_tool_version_problems() -> None:
+    mod = _load()
+    assert mod.tool_version_problems("ffmpeg", 0, "ffmpeg version 9.1 Copyright (c)") == []
+    assert mod.tool_version_problems("ffprobe", 1, "")
+    (problem,) = mod.tool_version_problems("ffmpeg", 0, "dyld: Library not loaded\nmore")
+    assert "dyld: Library not loaded" in problem
+
+
+def test_licenses_problems() -> None:
+    mod = _load()
+    assert "no " in mod.licenses_problems(None)[0]
+    assert "no FFmpeg row" in mod.licenses_problems("python\tx\t1\tMIT\tu\n")[0]
+    row = "binary\tffmpeg\t9.1\tGPL-3.0-or-later\thttps://example.test\n"
+    assert mod.licenses_problems(row) == []
 
 
 def test_self_test_report_not_ok_explains_why() -> None:
@@ -139,7 +160,7 @@ def test_self_test_report_not_ok_explains_why() -> None:
         "ok": False,
         "pot_provider": {"summary": "Deno runtime (>= 2.4.3)"},
     }
-    problems = _load().self_test_problems(report, state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=True)
     assert any("Deno runtime (>= 2.4.3)" in p for p in problems)
 
 
@@ -154,13 +175,13 @@ def test_self_test_report_not_ok_explains_why() -> None:
 )
 def test_self_test_report_flags_each_bad_field(override: dict[str, object], key: str) -> None:
     report = _good_report() | override
-    problems = _load().self_test_problems(report, state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=True)
     assert len(problems) == 1
     assert key in problems[0]
 
 
 def test_self_test_report_missing_keys_flagged_not_raised() -> None:
-    problems = _load().self_test_problems({}, state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems({}, state_root=_STATE, require_bundled_ffmpeg=True)
     joined = "\n".join(problems)
     for key in ("ok", "frozen", "platform", "cwd", "error_log_path", "archive_path", "ffmpeg"):
         assert key in joined
@@ -169,7 +190,7 @@ def test_self_test_report_missing_keys_flagged_not_raised() -> None:
 @pytest.mark.parametrize("nested", [None, "boom", ["x"]])
 def test_self_test_report_not_ok_tolerates_non_dict_nested(nested: object) -> None:
     report = _good_report() | {"ok": False, "pot_provider": nested, "deno_warm": nested}
-    problems = _load().self_test_problems(report, state_root=_STATE, require_ffmpeg=True)
+    problems = _load().self_test_problems(report, state_root=_STATE, require_bundled_ffmpeg=True)
     assert len(problems) == 1
     assert "self-test ok is not true" in problems[0]
 
@@ -248,6 +269,8 @@ def test_bundle_ignores_host_plugin_verdict(
     monkeypatch.setattr(mod, "_check_signature_and_arch", lambda _app, _problems: None)
     monkeypatch.setattr(mod, "_check_native_modules", lambda _home, _problems: None)
     monkeypatch.setattr(mod, "_check_deno", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_bundled_tools", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_licenses", lambda _app, _problems: None)
     monkeypatch.setattr(mod, "find_server_home", lambda _app: app / "Contents" / "Frameworks")
     monkeypatch.setattr(
         mod,
@@ -283,6 +306,8 @@ def test_bundle_judges_file_fields_not_plugin_installed(
     monkeypatch.setattr(mod, "_check_signature_and_arch", lambda _app, _problems: None)
     monkeypatch.setattr(mod, "_check_native_modules", lambda _home, _problems: None)
     monkeypatch.setattr(mod, "_check_deno", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_bundled_tools", lambda _app, _problems: None)
+    monkeypatch.setattr(mod, "_check_licenses", lambda _app, _problems: None)
     monkeypatch.setattr(mod, "find_server_home", lambda _app: app / "Contents" / "Frameworks")
     for node_modules_found, code in ((True, 0), (False, 1)):
         monkeypatch.setattr(
@@ -302,3 +327,64 @@ def test_bundle_judges_file_fields_not_plugin_installed(
         "deno_ok=True, script_found=True, node_modules_found=False"
     )
     assert errors == [expected]
+
+
+def _tools_app(tmp_path: Path, mod: types.ModuleType, names: tuple[str, ...]) -> Path:
+    frameworks = tmp_path / mod.FRAMEWORKS
+    frameworks.mkdir(parents=True)
+    for name in names:
+        (frameworks / name).write_bytes(b"")
+    return tmp_path
+
+
+def test_check_bundled_tools_reports_each_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load()
+    monkeypatch.setattr(mod, "arch_problems", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, "ffmpeg version 9.1", ""),
+    )
+    problems: list[str] = []
+    mod._check_bundled_tools(_tools_app(tmp_path, mod, ("ffmpeg",)), problems)
+    assert len(problems) == 1
+    assert "bundled ffprobe missing" in problems[0]
+
+
+def test_check_bundled_tools_records_spawn_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load()
+    app = _tools_app(tmp_path, mod, ("ffmpeg", "ffprobe"))
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        msg = "Exec format error"
+        raise OSError(msg)
+
+    monkeypatch.setattr(mod, "arch_problems", lambda *_a, **_k: [])
+    monkeypatch.setattr(mod.subprocess, "run", boom)
+    problems: list[str] = []
+    mod._check_bundled_tools(app, problems)
+    assert len(problems) == 2
+    assert all("could not run" in p and "Exec format error" in p for p in problems)
+
+
+def test_check_bundled_tools_judges_version_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load()
+    app = _tools_app(tmp_path, mod, ("ffmpeg", "ffprobe"))
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        good = Path(cmd[0]).name == "ffmpeg"
+        out = "ffmpeg version 9.1\n" if good else "garbage\n"
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(mod, "arch_problems", lambda *_a, **_k: [])
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    problems: list[str] = []
+    mod._check_bundled_tools(app, problems)
+    (problem,) = problems
+    assert "ffprobe" in problem

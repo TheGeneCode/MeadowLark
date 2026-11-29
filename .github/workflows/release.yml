@@ -126,8 +126,6 @@ jobs:
       attestations: write  # store the provenance attestation
     env:
       RELEASE_TAG: ${{ github.ref_name }}
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     defaults:
       run:
         shell: bash
@@ -156,6 +154,18 @@ jobs:
       - name: Set up PO-token provider (deno install)
         run: uv run --no-sync python scripts/setup_pot_provider.py --skip-warm
 
+      # The pin (Riedl build id + SHA256s) lives in .github/ffmpeg-pin.yml next to the Windows one.
+      # Staged BEFORE PyInstaller: files added to the .app after BUNDLE break its signature.
+      # --license-dest keeps the GPL text outside the binaries dir so only collect_licenses ships it.
+      - name: Download and verify FFmpeg (static macOS arm64 build)
+        run: uv run --no-sync python scripts/ffmpeg_pin.py fetch-macos --dest build/macos-ffmpeg --license-dest build/macos-ffmpeg-license
+
+      # meadowlark.spec bundles build/macos-licenses as Contents/Resources/licenses.
+      - name: Collect third-party licenses
+        run: |
+          build_id="$(sed -n 's/^FFMPEG_MACOS_BUILD:[[:space:]]*//p' .github/ffmpeg-pin.yml)"
+          uv run --no-sync python scripts/collect_licenses.py --out build/macos-licenses --ffmpeg-root build/macos-ffmpeg-license --ffmpeg-asset "$build_id"
+
       - name: Build app bundle
         run: uv run --no-sync pyinstaller meadowlark.spec
 
@@ -170,15 +180,11 @@ jobs:
           cat "release_output/${APP_ZIP}.sha256"
           ditto -x -k "release_output/${APP_ZIP}" smoke
 
-      - name: Check the bundle (codesign, arm64, native modules, bundled Deno, PO-token provider)
+      - name: Check the bundle (codesign, arm64, native modules, bundled Deno and FFmpeg, licenses, PO-token provider)
         run: uv run --no-sync python scripts/macos_app_checks.py bundle smoke/MeadowLark.app
 
-      # After packaging on purpose: FFmpeg is not bundled on macOS; it is only here for the PATH check.
-      - name: Install FFmpeg with Homebrew
-        run: command -v ffmpeg || brew install ffmpeg
-
       - name: Self-test the way Finder starts it (CWD /, launchd PATH)
-        run: uv run --no-sync python scripts/macos_app_checks.py self-test smoke/MeadowLark.app --out smoke_artifacts/self-test.json --require-ffmpeg
+        run: uv run --no-sync python scripts/macos_app_checks.py self-test smoke/MeadowLark.app --out smoke_artifacts/self-test.json --require-bundled-ffmpeg
 
       - name: Launch the GUI and take a screenshot
         run: uv run --no-sync python scripts/macos_app_checks.py gui smoke/MeadowLark.app --artifacts smoke_artifacts

@@ -30,6 +30,10 @@ The vendored bgutil server lives in `vendor/bgutil-pot-provider/` with its upstr
 [LICENSE](vendor/bgutil-pot-provider/LICENSE); its npm dependencies are covered by the generated
 `licenses\npm\` folder.
 
-**FFmpeg.** The build is BtbN's `win64-gpl` variant, licensed GPL-3.0-or-later. Its source is the
+**FFmpeg.** On Windows, the build is BtbN's `win64-gpl` variant, licensed GPL-3.0-or-later. Its source is the
 upstream FFmpeg commit named in the bundled `licenses\binary\ffmpeg-*` folder, plus
 <https://github.com/BtbN/FFmpeg-Builds>.
+On macOS, the build is Martin Riedl's static arm64 release build (GPL-3.0-or-later,
+`--enable-gpl --enable-version3`). Its source is the upstream tag named in the bundled
+`licenses/binary/ffmpeg-*` folder, plus the build script at
+<https://git.martin-riedl.de/ffmpeg/build-script>.

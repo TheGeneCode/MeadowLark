@@ -1,7 +1,8 @@
 """
 CI-only checks of the built macOS ``.app`` (roadmap Item C); runs on ``macos-latest``.
 
-Subcommands: ``bundle`` (signature, arch, native modules, bundled Deno, PO-token provider),
+Subcommands: ``bundle`` (signature, arch, native modules, bundled Deno and FFmpeg, licenses,
+PO-token provider),
 ``self-test`` (run the frozen app's ``--self-test`` the way Finder starts it) and ``gui``
 (launch, screenshot, collect logs). Each failure prints ``::error::<msg>``; exit 1 if any.
 """
@@ -25,7 +26,6 @@ sys.path.insert(0, str(_REPO_ROOT))
 from src.app_env import APPDATA_DIR  # noqa: E402
 from src.config import DENO_EXE_NAME  # noqa: E402
 from src.node_modules_layout import escaping_links  # noqa: E402
-from src.platform_runtime import HOMEBREW_BIN_DIRS  # noqa: E402
 from src.pot_provider import check_pot_provider  # noqa: E402
 from src.self_test import (  # noqa: E402
     STATE_PATH_KEYS,
@@ -45,6 +45,8 @@ RESOURCES: Final = Path("Contents/Resources")
 SERVER_DIRNAME: Final = "bgutil-server"
 PLUGIN_RELDIR: Final = Path("yt_dlp_plugins/extractor")
 PLUGIN_SCRIPT: Final = "getpot_bgutil_script.py"
+BUNDLED_TOOLS: Final = ("ffmpeg", "ffprobe")
+LICENSES_INVENTORY: Final = RESOURCES / "licenses" / "INVENTORY.txt"
 # The self-test warm-up may take 300 s on a cold Deno cache.
 SELF_TEST_TIMEOUT_S: Final = 420.0
 PROCESS_NAME: Final = "MeadowLark"
@@ -101,6 +103,25 @@ def arch_problems(files: Sequence[Path], archs_of: Callable[[Path], str]) -> lis
     return problems
 
 
+def tool_version_problems(name: str, returncode: int, stdout: str) -> list[str]:
+    """Flag a bundled tool whose ``-version`` run failed or printed something else."""
+    first = stdout.strip().splitlines()[0] if stdout.strip() else ""
+    if returncode != 0:
+        return [f"bundled {name} exited {returncode}: {first!r}"]
+    if not first.startswith(f"{name} version "):
+        return [f"bundled {name} -version printed {first!r}, expected '{name} version ...'"]
+    return []
+
+
+def licenses_problems(inventory: str | None) -> list[str]:
+    """Flag a bundle whose third-party license inventory is missing or lacks FFmpeg."""
+    if inventory is None:
+        return [f"no {LICENSES_INVENTORY} in the bundle"]
+    if not any(line.startswith("binary	ffmpeg	") for line in inventory.splitlines()):
+        return ["licenses/INVENTORY.txt has no FFmpeg row (its GPL text must ship)"]
+    return []
+
+
 def codesign_verify_cmd(app: Path) -> list[str]:
     """Return the argv that verifies the bundle's signature, including nested code."""
     return ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)]
@@ -115,7 +136,7 @@ def self_test_problems(
     report: Mapping[str, object],
     *,
     state_root: Path,
-    require_ffmpeg: bool,
+    require_bundled_ffmpeg: bool,
 ) -> list[str]:
     """Judge a ``--self-test`` JSON report: the shared checks plus the macOS-only ones."""
     problems = report_problems(report, platform="darwin")
@@ -125,10 +146,15 @@ def self_test_problems(
         value = report.get(key)
         if not isinstance(value, str) or not Path(value).is_relative_to(state_root):
             problems.append(f"{key} {value!r} is not under the state root {state_root}")
-    if require_ffmpeg:
+    if require_bundled_ffmpeg:
         ffmpeg = report.get("ffmpeg")
-        if not isinstance(ffmpeg, str) or Path(ffmpeg).parent not in HOMEBREW_BIN_DIRS:
-            problems.append(f"ffmpeg {ffmpeg!r} is not in a Homebrew bin dir {HOMEBREW_BIN_DIRS}")
+        meipass = report.get("meipass")
+        if not (
+            isinstance(ffmpeg, str)
+            and isinstance(meipass, str)
+            and Path(ffmpeg).parent == Path(meipass)
+        ):
+            problems.append(f"ffmpeg {ffmpeg!r} is not the bundled one in {meipass!r}")
     return problems
 
 
@@ -182,26 +208,51 @@ def _check_native_modules(server_home: Path, problems: list[str]) -> None:
     problems.extend(arch_problems(files, lipo_archs))
 
 
-def _check_deno(app: Path, problems: list[str]) -> None:
-    deno = app / FRAMEWORKS / DENO_EXE_NAME
+def _run_tool(
+    path: Path, flag: str, problems: list[str]
+) -> subprocess.CompletedProcess[str] | None:
+    """Run ``path flag``; on failure to start, record a problem and return ``None``."""
     try:
         proc = subprocess.run(  # noqa: S603
-            [str(deno), "--version"],
+            [str(path), flag],
             capture_output=True,
             text=True,
             check=False,
             timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        problems.append(f"bundled Deno could not run at {deno}: {exc}")
-        return
+        problems.append(f"bundled {path.name} could not run at {path}: {exc}")
+        return None
     print(proc.stdout)
-    if proc.returncode != 0:
+    return proc
+
+
+def _check_deno(app: Path, problems: list[str]) -> None:
+    proc = _run_tool(app / FRAMEWORKS / DENO_EXE_NAME, "--version", problems)
+    if proc is not None and proc.returncode != 0:
         problems.append(f"bundled Deno exited {proc.returncode}: {proc.stderr.strip()}")
 
 
+def _check_bundled_tools(app: Path, problems: list[str]) -> None:
+    for name in BUNDLED_TOOLS:
+        path = app / FRAMEWORKS / name
+        if not path.is_file():
+            problems.append(f"bundled {name} missing at {path}")
+            continue
+        problems.extend(arch_problems([path], lipo_archs))
+        proc = _run_tool(path, "-version", problems)
+        if proc is not None:
+            problems.extend(tool_version_problems(name, proc.returncode, proc.stdout))
+
+
+def _check_licenses(app: Path, problems: list[str]) -> None:
+    inventory = app / LICENSES_INVENTORY
+    text = inventory.read_text(encoding="utf-8") if inventory.is_file() else None
+    problems.extend(licenses_problems(text))
+
+
 def cmd_bundle(args: argparse.Namespace) -> int:
-    """Verify signature, architectures, native modules, bundled Deno and the provider."""
+    """Verify signature, arch, native modules, bundled Deno/FFmpeg, licenses and the provider."""
     app: Path = args.app
     problems: list[str] = []
     _check_signature_and_arch(app, problems)
@@ -213,6 +264,8 @@ def cmd_bundle(args: argparse.Namespace) -> int:
         _check_native_modules(server_home, problems)
         problems.extend(split_tree_problems(escaping_links(server_home)))
     _check_deno(app, problems)
+    _check_bundled_tools(app, problems)
+    _check_licenses(app, problems)
     _check_plugin_file(app, problems)
     # `check_pot_provider` imports the plugin in THIS (host) interpreter, so its
     # `plugin_installed` says nothing about the bundle; judge only the file-based fields. The
@@ -250,7 +303,11 @@ def cmd_self_test(args: argparse.Namespace) -> int:
         copy_app_logs(out.parent)
     if report is not None:
         problems.extend(
-            self_test_problems(report, state_root=APPDATA_DIR, require_ffmpeg=args.require_ffmpeg),
+            self_test_problems(
+                report,
+                state_root=APPDATA_DIR,
+                require_bundled_ffmpeg=args.require_bundled_ffmpeg,
+            ),
         )
     return print_problems(problems)
 
@@ -309,7 +366,7 @@ def build_parser() -> argparse.ArgumentParser:
     self_test = sub.add_parser("self-test", help="run --self-test like Finder would")
     self_test.add_argument("app", type=Path)
     self_test.add_argument("--out", type=Path, required=True)
-    self_test.add_argument("--require-ffmpeg", action="store_true")
+    self_test.add_argument("--require-bundled-ffmpeg", action="store_true")
     self_test.set_defaults(func=cmd_self_test)
 
     gui = sub.add_parser("gui", help="launch, screenshot, collect logs")

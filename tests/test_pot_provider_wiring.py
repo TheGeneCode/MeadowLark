@@ -513,6 +513,15 @@ class TestSpecBundlesProviderAndServer:
         # namespace-package pruning cannot drop it.
         assert "getpot_bgutil_script" in spec_text
 
+    def test_spec_bundles_macos_ffmpeg_and_licenses(self) -> None:
+        spec_text = _SPEC_PATH.read_text(encoding="utf-8")
+        assert 'MACOS_FFMPEG_DIR = Path("build/macos-ffmpeg")' in spec_text
+        assert "*_mac_binaries" in spec_text
+        assert "+ _mac_datas" in spec_text
+        guarded = spec_text.split("if IS_MACOS:\n", 1)[1].split("\na = Analysis(", 1)[0]
+        assert "raise SystemExit(" in guarded
+        assert "_mac_binaries = [" in guarded
+
     def test_spec_refuses_linked_node_modules(self) -> None:
         """The spec fails the build when the server's node_modules contains links."""
         spec_text = _SPEC_PATH.read_text(encoding="utf-8")

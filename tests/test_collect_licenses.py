@@ -399,6 +399,23 @@ def test_ffmpeg_source_url_fallback(tmp_path: Path, collector: types.ModuleType)
     )
 
 
+def test_ffmpeg_component_macos_build_id(tmp_path: Path, collector: types.ModuleType) -> None:
+    (tmp_path / "LICENSE.txt").write_text("GPL", encoding="utf-8")
+    component = collector.ffmpeg_component(tmp_path, "1795207104_9.1")
+    assert component.version == "9.1"
+    assert component.license == "GPL-3.0-or-later"
+    assert component.source_url == "https://github.com/FFmpeg/FFmpeg/tree/n9.1"
+    assert [p.name for p in component.license_files] == ["LICENSE.txt"]
+
+
+def test_ffmpeg_component_snapshot_id_falls_back(
+    tmp_path: Path, collector: types.ModuleType
+) -> None:
+    component = collector.ffmpeg_component(tmp_path, "1795714687_N-129310-g94cafa1805")
+    assert not (component.source_url or "").endswith("/tree/n129310")
+    assert "/tree/n" not in (component.source_url or "")
+
+
 # --- validate / write_bundle -------------------------------------------------------------------
 
 

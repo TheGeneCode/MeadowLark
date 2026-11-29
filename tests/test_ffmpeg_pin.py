@@ -435,20 +435,33 @@ def test_get_refuses_non_https(mod: ModuleType) -> None:
         mod._get("http://example.invalid/x")
 
 
-def test_get_sends_token_only_when_set(mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[Any] = []
+def test_get_sends_token_only_to_github_hosts(
+    mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
 
     def fake_urlopen(request: Any, timeout: float) -> _FakeResponse:
-        seen.append(request)
+        seen[request.full_url] = request
         return _FakeResponse(b"ok")
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    assert mod._get("https://example.invalid/a") == b"ok"
     monkeypatch.setenv("GITHUB_TOKEN", "s3cret-token")
-    mod._get("https://example.invalid/b")
-    assert seen[0].get_header("Authorization") is None
-    assert seen[1].get_header("Authorization") == "Bearer s3cret-token"
+    sends = ["https://github.com/a", "https://api.github.com/b"]
+    withholds = [
+        "https://ffmpeg.martin-riedl.de/c",
+        "https://raw.githubusercontent.com/d",
+        "https://example.invalid/e",
+    ]
+    for url in [*sends, *withholds]:
+        assert mod._get(url) == b"ok"
+    for url in sends:
+        assert seen[url].get_header("Authorization") == "Bearer s3cret-token"
+    for url in withholds:
+        assert seen[url].get_header("Authorization") is None
+    seen.clear()
+    monkeypatch.delenv("GITHUB_TOKEN")
+    mod._get("https://github.com/a")
+    assert seen["https://github.com/a"].get_header("Authorization") is None
 
 
 def test_get_errors_never_leak_the_token(mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -466,7 +479,7 @@ def test_get_errors_never_leak_the_token(mod: ModuleType, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", boom)
     with pytest.raises(mod.PinError, match="HTTP 403") as caught:
-        mod._get("https://example.invalid/a")
+        mod._get("https://github.com/a")
     assert "s3cret-token" not in str(caught.value)
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
@@ -487,7 +500,7 @@ def test_get_transport_failures_become_pin_errors(
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", boom)
     with pytest.raises(mod.PinError, match="failed") as caught:
-        mod._get("https://example.invalid/a")
+        mod._get("https://github.com/a")
     assert "s3cret-token" not in str(caught.value)
     assert caught.value.__cause__ is None
 

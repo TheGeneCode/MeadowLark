@@ -91,7 +91,7 @@ It also handles:
 
 - Apple Silicon (M1 or later) only. Built and smoke-tested on GitHub's macOS runners, but not yet tried on a real Mac. Report problems in an issue.
 - Download `MeadowLark-macOS-{version}.zip` from the Releases page, double-click to unzip, and move `MeadowLark.app` to Applications.
-- Install FFmpeg first: `brew install ffmpeg` ([Homebrew](https://brew.sh)). MeadowLark finds it in `/opt/homebrew/bin` or `/usr/local/bin` even when started from Finder.
+- FFmpeg is included (a static Apple Silicon build from [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de)); no Homebrew needed.
 - **First launch on macOS 15 (Sequoia) or later:** the app is not notarized, so the first open is blocked. Open **System Settings → Privacy & Security**, scroll to the message about MeadowLark, click **Open Anyway**, and confirm. Right-click → Open no longer bypasses this on macOS 15. The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/MeadowLark.app`.
 - Settings, logs and lists live in `~/Library/Application Support/MeadowLark` (`.env`, `error_log.txt`, `history_log.txt`, `resources/`). Default download folders are `~/Movies` and `~/Music/Podcasts`.
 - Verify: `shasum -a 256 MeadowLark-macOS-{version}.zip` against the release notes, and `gh attestation verify MeadowLark-macOS-{version}.zip --repo TheGeneCode/MeadowLark`.

@@ -370,8 +370,34 @@ def test_build_macos_runs_every_check() -> None:
     text = run_text(_release_job("build-macos"))
     assert "macos_app_checks.py bundle" in text
     (self_test,) = [ln for ln in text.splitlines() if "macos_app_checks.py self-test" in ln]
-    assert "--require-ffmpeg" in self_test
+    assert "--require-bundled-ffmpeg" in self_test
     assert "macos_app_checks.py gui" in text
+
+
+def test_build_macos_stages_ffmpeg_and_licenses_before_pyinstaller() -> None:
+    text = run_text(_release_job("build-macos"))
+    fetch = text.index("ffmpeg_pin.py fetch-macos")
+    licenses = text.index("collect_licenses.py --out build/macos-licenses")
+    build = text.index("pyinstaller meadowlark.spec")
+    assert fetch < licenses < build
+    assert "--license-dest build/macos-ffmpeg-license" in text
+
+
+def test_build_macos_never_installs_homebrew_ffmpeg() -> None:
+    assert "brew install" not in run_text(_release_job("build-macos"))
+
+
+def test_release_macos_ffmpeg_pin_is_hash_checked() -> None:
+    pin = (Path(__file__).resolve().parent.parent / ".github" / "ffmpeg-pin.yml").read_text(
+        encoding="utf-8"
+    )
+    for key in ("FFMPEG", "FFPROBE", "LICENSE"):
+        match = re.search(rf"^FFMPEG_MACOS_{key}_SHA256:[ \t]*(\S+)$", pin, re.MULTILINE)
+        assert match
+        assert re.fullmatch(r"[0-9a-f]{64}", match[1])
+    build = re.search(r"^FFMPEG_MACOS_BUILD:[ \t]*(\S+)$", pin, re.MULTILINE)
+    assert build
+    assert re.fullmatch(r"\d{9,11}_\d+\.\d+(\.\d+)?", build[1])
 
 
 def test_smoke_evidence_uploads_even_on_failure() -> None:

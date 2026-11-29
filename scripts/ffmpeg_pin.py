@@ -18,6 +18,15 @@ Only patch-level moves (a newer month-end build on the pinned release branch) ar
 automatically. A newer branch, or the pinned branch disappearing, becomes a notice for a
 person to act on.
 
+macOS (Apple Silicon) bundles Martin Riedl's static arm64 *release* builds
+(https://ffmpeg.martin-riedl.de), pinned by the ``FFMPEG_MACOS_*`` lines in the same file: the
+build id (``<unix timestamp>_<X.Y[.Z]>``), the SHA256 of ``ffmpeg.zip`` and ``ffprobe.zip``, and
+the SHA256 of upstream ``COPYING.GPLv3`` at tag ``n<version>`` (Riedl's zips carry no license
+text). The BtbN key pattern cannot match those names, so ``apply`` and the monthly bump never
+touch them; there is no JSON API to poll, so macOS bumps are manual (steps in the pin file).
+Snapshot ids (``..._N-129310-g...``) are rejected on purpose: they are untagged git builds with
+no upstream tag to name as the corresponding source.
+
 Stdlib only: CI runs it with ``uv run --no-project``, which skips the app environment.
 
 Usage::
@@ -26,6 +35,8 @@ Usage::
     uv run python scripts/ffmpeg_pin.py apply                 # pin from FFMPEG_* env vars
     uv run python scripts/ffmpeg_pin.py fetch --dest DIR      # download, verify, extract
                                        [--license-dest DIR]   # ...and keep the zip's LICENSE.txt
+    uv run python scripts/ffmpeg_pin.py fetch-macos --dest DIR --license-dest DIR
+                                                              # macOS arm64 ffmpeg/ffprobe + GPL
     uv run python scripts/ffmpeg_pin.py pr-body               # bump-PR body from env vars
 
 ``--pin-file PATH`` (before the subcommand) points every command at another file.
@@ -39,6 +50,7 @@ Exit codes:
 import argparse
 import calendar
 import hashlib
+import io
 import json
 import os
 import re
@@ -46,6 +58,7 @@ import shutil
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable, Iterable, Sequence
@@ -66,6 +79,9 @@ _BTBN_WEB = f"https://github.com/{_BTBN}"
 # the rolling `latest`, then the month-end).
 _RELEASES_API = f"https://api.github.com/repos/{_BTBN}/releases?per_page=100"
 _CHECKSUMS_ASSET = "checksums.sha256"
+# The only hosts that ever receive $GITHUB_TOKEN. Not raw.githubusercontent.com (anonymous
+# content) and never a third-party mirror such as the macOS build server.
+_GITHUB_TOKEN_HOSTS = frozenset({"github.com", "api.github.com"})
 
 _HTTP_TIMEOUT_S = 60
 _CHUNK = 1024 * 1024
@@ -76,11 +92,33 @@ _PIN_KEYS = ("FFMPEG_TAG", "FFMPEG_ASSET", "FFMPEG_SHA256")
 _TAG = re.compile(r"^autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}\Z")
 _ASSET = re.compile(r"^ffmpeg-(n\d+\.\d+(?:\.\d+)?-\S+?)-win64-gpl-(\d+)\.(\d+)\.zip\Z")
 _SHA256 = re.compile(r"^[0-9a-f]{64}\Z")
-_PIN_LINE = re.compile(
-    r"^(?P<indent>[ \t]*)(?P<key>FFMPEG_TAG|FFMPEG_ASSET|FFMPEG_SHA256):"
-    r"[ \t]*(?P<value>\S+)[ \t]*\r?$",
-    re.MULTILINE,
+
+
+def _pin_line(keys: Sequence[str]) -> re.Pattern[str]:
+    """Return the ``KEY: value`` line pattern for exactly ``keys`` (no prefix/suffix matches)."""
+    alternation = "|".join(map(re.escape, keys))
+    return re.compile(
+        rf"^(?P<indent>[ \t]*)(?P<key>{alternation}):[ \t]*(?P<value>\S+)[ \t]*\r?$",
+        re.MULTILINE,
+    )
+
+
+_PIN_LINE = _pin_line(_PIN_KEYS)
+
+_MACOS_PIN_KEYS = (
+    "FFMPEG_MACOS_BUILD",
+    "FFMPEG_MACOS_FFMPEG_SHA256",
+    "FFMPEG_MACOS_FFPROBE_SHA256",
+    "FFMPEG_MACOS_LICENSE_SHA256",
 )
+_MACOS_PIN_LINE = _pin_line(_MACOS_PIN_KEYS)
+# A Riedl *release* build id: "<unix timestamp>_<X.Y[.Z]>". Snapshot ids ("..._N-129310-g...")
+# are rejected on purpose: snapshots are untagged git builds with no upstream tag for the source.
+MACOS_BUILD_RE = re.compile(r"^\d{9,11}_(?P<version>\d+\.\d+(?:\.\d+)?)\Z")
+_RIEDL_ARM64 = "https://ffmpeg.martin-riedl.de/download/macos/arm64"
+_UPSTREAM_GPL = "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/COPYING.GPLv3"
+_MACOS_TOOLS = ("ffmpeg", "ffprobe")
+
 _CHECKSUM_LINE = re.compile(r"^(?P<hex>[0-9a-fA-F]{64}) [ *](?P<name>.+)$")
 _BRANCH_ARG = re.compile(r"^(\d+)\.(\d+)\Z")
 
@@ -103,6 +141,50 @@ class Pin:
     tag: str
     asset: str
     sha256: str
+
+
+def _macos_build_version(build: str) -> str:
+    """Return the FFmpeg version of a Riedl release build id, or raise :class:`PinError`."""
+    match = MACOS_BUILD_RE.match(build)
+    if match is None:
+        msg = (
+            f"FFMPEG_MACOS_BUILD {build!r} is not a Martin Riedl release build id "
+            "<timestamp>_X.Y[.Z] (snapshot builds are not accepted)"
+        )
+        raise PinError(msg)
+    return match["version"]
+
+
+@dataclass(frozen=True)
+class MacPin:
+    """
+    One pinned Martin Riedl static macOS arm64 release build (see .github/ffmpeg-pin.yml).
+
+    Attributes:
+        build: Release build id, e.g. ``1795207104_9.1``.
+        ffmpeg_sha256: SHA256 of ``ffmpeg.zip``, 64 lowercase hex digits.
+        ffprobe_sha256: SHA256 of ``ffprobe.zip``.
+        license_sha256: SHA256 of upstream ``COPYING.GPLv3`` at tag ``n<version>``.
+    """
+
+    build: str
+    ffmpeg_sha256: str
+    ffprobe_sha256: str
+    license_sha256: str
+
+    @property
+    def version(self) -> str:
+        """
+        The FFmpeg version in the build id.
+
+        Example:
+            >>> MacPin("1795207104_9.1", "", "", "").version
+            '9.1'
+
+        Raises:
+            PinError: ``build`` is not a release build id.
+        """
+        return _macos_build_version(self.build)
 
 
 @dataclass(frozen=True)
@@ -146,11 +228,31 @@ def _validate(pin: Pin) -> Pin:
     return pin
 
 
-def _pin_matches(pin_text: str) -> dict[str, re.Match[str]]:
-    """Map each pin key to its single line match; raise :class:`PinError` otherwise."""
-    found: dict[str, list[re.Match[str]]] = {key: [] for key in _PIN_KEYS}
-    for match in _PIN_LINE.finditer(pin_text):
-        found[match["key"]].append(match)
+def _validate_macos(pin: MacPin) -> MacPin:
+    """Return ``pin`` unchanged, or raise :class:`PinError` naming the first malformed value."""
+    _macos_build_version(pin.build)
+    hashes = {
+        "FFMPEG_MACOS_FFMPEG_SHA256": pin.ffmpeg_sha256,
+        "FFMPEG_MACOS_FFPROBE_SHA256": pin.ffprobe_sha256,
+        "FFMPEG_MACOS_LICENSE_SHA256": pin.license_sha256,
+    }
+    for key, value in hashes.items():
+        if not _SHA256.match(value):
+            msg = f"{key} {value!r} is not 64 lowercase hex digits"
+            raise PinError(msg)
+    return pin
+
+
+def _pin_matches(
+    pin_text: str,
+    keys: Sequence[str] = _PIN_KEYS,
+    pattern: re.Pattern[str] = _PIN_LINE,
+) -> dict[str, re.Match[str]]:
+    """Map each of ``keys`` to its single ``pattern`` match; raise :class:`PinError` otherwise."""
+    found: dict[str, list[re.Match[str]]] = {key: [] for key in keys}
+    for match in pattern.finditer(pin_text):
+        if match["key"] in found:
+            found[match["key"]].append(match)
     for key, matches in found.items():
         if len(matches) != 1:
             msg = f"the pin file must define {key} exactly once (found {len(matches)})"
@@ -181,6 +283,54 @@ def parse_pin(pin_text: str) -> Pin:
             sha256=matches["FFMPEG_SHA256"]["value"],
         )
     )
+
+
+def parse_macos_pin(pin_text: str) -> MacPin:
+    r"""
+    Read the macOS pin (the ``FFMPEG_MACOS_*`` lines) from the text of the pin file.
+
+    Example:
+        >>> parse_macos_pin(
+        ...     "FFMPEG_MACOS_BUILD: 1795207104_9.1\n"
+        ...     "FFMPEG_MACOS_FFMPEG_SHA256: " + "0" * 64 + "\n"
+        ...     "FFMPEG_MACOS_FFPROBE_SHA256: " + "1" * 64 + "\n"
+        ...     "FFMPEG_MACOS_LICENSE_SHA256: " + "2" * 64 + "\n"
+        ... ).version
+        '9.1'
+
+    Raises:
+        PinError: A key is missing or repeated, or a value is malformed.
+    """
+    matches = _pin_matches(pin_text, _MACOS_PIN_KEYS, _MACOS_PIN_LINE)
+    return _validate_macos(
+        MacPin(
+            build=matches["FFMPEG_MACOS_BUILD"]["value"],
+            ffmpeg_sha256=matches["FFMPEG_MACOS_FFMPEG_SHA256"]["value"],
+            ffprobe_sha256=matches["FFMPEG_MACOS_FFPROBE_SHA256"]["value"],
+            license_sha256=matches["FFMPEG_MACOS_LICENSE_SHA256"]["value"],
+        )
+    )
+
+
+def macos_urls(pin: MacPin) -> dict[str, tuple[str, str]]:
+    """
+    Map each staged output name to its ``(download URL, expected SHA256)``.
+
+    Example:
+        >>> urls = macos_urls(MacPin("1795207104_9.1", "a", "b", "c"))
+        >>> urls["ffprobe"]
+        ('https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip', 'b')
+        >>> urls["LICENSE.txt"][0]
+        'https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.GPLv3'
+
+    Raises:
+        PinError: ``pin.build`` is not a release build id.
+    """
+    return {
+        "ffmpeg": (f"{_RIEDL_ARM64}/{pin.build}/ffmpeg.zip", pin.ffmpeg_sha256),
+        "ffprobe": (f"{_RIEDL_ARM64}/{pin.build}/ffprobe.zip", pin.ffprobe_sha256),
+        _LICENSE_NAME: (_UPSTREAM_GPL.format(version=pin.version), pin.license_sha256),
+    }
 
 
 def render_pin(pin_text: str, pin: Pin) -> str:
@@ -410,8 +560,10 @@ def _get(url: str) -> bytes:
     """
     GET ``url`` and return the body; every network access in this module goes through here.
 
-    Sends ``Authorization: Bearer $GITHUB_TOKEN`` only when that variable is set, and as an
-    unredirected header, so a redirect to the asset CDN never receives it.
+    Sends ``Authorization: Bearer $GITHUB_TOKEN`` only when that variable is set AND the URL's
+    host is ``github.com`` or ``api.github.com`` (``_GITHUB_TOKEN_HOSTS``), so third-party hosts
+    such as the macOS build server or ``raw.githubusercontent.com`` never see it. The header is
+    unredirected, so a redirect to the asset CDN never receives it either.
 
     Raises:
         PinError: Transport or HTTP failure (never chained, so the token cannot leak).
@@ -424,7 +576,7 @@ def _get(url: str) -> bytes:
         headers={"Accept": "application/vnd.github+json", "User-Agent": "MeadowLark-ffmpeg-pin"},
     )
     token = os.environ.get("GITHUB_TOKEN")
-    if token:
+    if token and urllib.parse.urlsplit(url).hostname in _GITHUB_TOKEN_HOSTS:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=_HTTP_TIMEOUT_S) as response:  # noqa: S310
@@ -437,6 +589,16 @@ def _get(url: str) -> bytes:
         msg = f"GET {url} failed: {type(exc).__name__}: {exc}"
         raise PinError(msg) from None
     return body
+
+
+def _download_verified(url: str, sha256: str, what: str) -> bytes:
+    """GET ``url`` and return the body if its SHA256 equals ``sha256``; else raise PinError."""
+    data = _get(url)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != sha256.lower():
+        msg = f"{what} SHA256 mismatch: expected {sha256}, got {actual}"
+        raise PinError(msg)
+    return data
 
 
 def _download_url(pin: Pin) -> str:
@@ -484,24 +646,11 @@ def fetch(pin: Pin, dest: Path, license_dest: Path | None = None) -> None:
         PinError: Download failure, hash mismatch, not exactly one of each binary, or (with
             ``license_dest``) not exactly one top-level ``LICENSE.txt``.
     """
-    data = _get(_download_url(pin))
+    data = _download_verified(_download_url(pin), pin.sha256, "FFmpeg")
     with tempfile.TemporaryDirectory(prefix="ffmpeg_pin_") as tmp:
         staging = Path(tmp)
-        archive = staging / "ffmpeg.zip"
-        digest = hashlib.sha256()
-        view = memoryview(data)
-        with archive.open("wb") as out:
-            for start in range(0, len(view), _CHUNK):
-                chunk = view[start : start + _CHUNK]
-                digest.update(chunk)
-                out.write(chunk)
-        actual = digest.hexdigest()
-        if actual != pin.sha256.lower():
-            msg = f"FFmpeg SHA256 mismatch: expected {pin.sha256}, got {actual}"
-            raise PinError(msg)
-
         try:
-            with zipfile.ZipFile(archive) as zf:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
                 members = _binary_members(zf, pin.asset)
                 if license_dest is not None:
                     members[_LICENSE_NAME] = _license_member(zf, pin.asset)
@@ -518,6 +667,63 @@ def fetch(pin: Pin, dest: Path, license_dest: Path | None = None) -> None:
         if license_dest is not None:
             license_dest.mkdir(parents=True, exist_ok=True)
             shutil.move(staging / _LICENSE_NAME, license_dest / _LICENSE_NAME)
+
+
+def _sole_tool_member(zf: zipfile.ZipFile, tool: str) -> zipfile.ZipInfo:
+    """Return the zip's only file, which must be named exactly ``tool`` at the top level."""
+    files = [info for info in zf.infolist() if not info.is_dir()]
+    if len(files) != 1 or files[0].filename.replace("\\", "/") != tool:
+        names = sorted(info.filename for info in files)
+        msg = f"{tool}.zip must contain exactly one top-level {tool} (found {names!r})"
+        raise PinError(msg)
+    return files[0]
+
+
+def fetch_macos(pin: MacPin, dest: Path, license_dest: Path) -> None:
+    """
+    Download, verify and stage ``pin``'s macOS ``ffmpeg``/``ffprobe`` plus the upstream GPL text.
+
+    Invariants:
+
+    - Every download is checked against its pinned SHA256 (:func:`macos_urls`).
+    - Each tool zip must hold exactly one file, named exactly ``ffmpeg``/``ffprobe`` at the top
+      level (no folder, no extra members). It is written by that basename via ``ZipFile.open``
+      (never ``extractall``), so a crafted member path cannot escape, then ``chmod 0o755``:
+      ``zipfile`` does not restore the executable bit, and PyInstaller copies the file mode.
+    - The license is written as ``LICENSE.txt`` (``collect_licenses.py`` globs ``LICENSE*``).
+    - Everything is staged in a temp directory and moved only after all three succeed, so
+      ``dest`` and ``license_dest`` (created if missing) gain nothing on any :class:`PinError`.
+
+    Raises:
+        PinError: Download failure, hash mismatch, invalid zip, or a zip not holding exactly one
+            top-level tool.
+    """
+    urls = macos_urls(pin)
+    with tempfile.TemporaryDirectory(prefix="ffmpeg_pin_") as tmp:
+        staging = Path(tmp)
+        for tool in _MACOS_TOOLS:
+            url, sha256 = urls[tool]
+            data = _download_verified(url, sha256, f"{tool}.zip")
+            target = staging / tool
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    info = _sole_tool_member(zf, tool)
+                    with zf.open(info) as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst, _CHUNK)
+            except zipfile.BadZipFile as exc:
+                msg = f"{tool}.zip is not a valid zip: {exc}"
+                raise PinError(msg) from None
+            target.chmod(0o755)
+
+        license_url, license_sha256 = urls[_LICENSE_NAME]
+        license_text = _download_verified(license_url, license_sha256, "FFmpeg COPYING.GPLv3")
+        (staging / _LICENSE_NAME).write_bytes(license_text)
+
+        dest.mkdir(parents=True, exist_ok=True)
+        license_dest.mkdir(parents=True, exist_ok=True)
+        for tool in _MACOS_TOOLS:
+            shutil.move(staging / tool, dest / tool)
+        shutil.move(staging / _LICENSE_NAME, license_dest / _LICENSE_NAME)
 
 
 def _read_text(path: Path) -> str:
@@ -622,6 +828,13 @@ def _cmd_fetch(pin_file: Path, dest: Path, license_dest: Path | None) -> None:
         print(f"{_LICENSE_NAME} -> {license_dest}")
 
 
+def _cmd_fetch_macos(pin_file: Path, dest: Path, license_dest: Path) -> None:
+    pin = parse_macos_pin(_read_text(pin_file))
+    fetch_macos(pin, dest, license_dest)
+    print(f"FFmpeg {pin.version} (macOS arm64, {pin.build}) verified; ffmpeg, ffprobe -> {dest}")
+    print(f"{_LICENSE_NAME} -> {license_dest}")
+
+
 def _cmd_pr_body() -> None:
     pin = _pin_from_env()
     current = _env("FFMPEG_CURRENT_VERSION")
@@ -667,6 +880,18 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="also extract the build's LICENSE.txt into this directory",
     )
+    mac_cmd = commands.add_parser(
+        "fetch-macos", help="download and verify the pinned macOS arm64 ffmpeg/ffprobe"
+    )
+    mac_cmd.add_argument(
+        "--dest", type=Path, required=True, help="directory for ffmpeg and ffprobe"
+    )
+    mac_cmd.add_argument(
+        "--license-dest",
+        type=Path,
+        required=True,
+        help="directory for the upstream GPL text (LICENSE.txt), which must ship",
+    )
     commands.add_parser("pr-body", help="print the bump-PR body from env vars")
     return parser
 
@@ -682,6 +907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _cmd_apply(pin_file)
         elif args.command == "fetch":
             _cmd_fetch(pin_file, args.dest, args.license_dest)
+        elif args.command == "fetch-macos":
+            _cmd_fetch_macos(pin_file, args.dest, args.license_dest)
         else:
             _cmd_pr_body()
     except PinError as exc:

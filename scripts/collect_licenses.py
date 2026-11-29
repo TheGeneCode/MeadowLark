@@ -49,6 +49,10 @@ from typing import TYPE_CHECKING, Any
 
 from packaging.requirements import Requirement
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ffmpeg_pin import MACOS_BUILD_RE
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -328,13 +332,24 @@ def npm_components(npm_root: Path) -> list[Component]:
 
 def ffmpeg_component(root: Path, asset: str | None) -> Component:
     """
-    Describe the FFmpeg build extracted under ``root`` (BtbN ``win64-gpl`` variant).
+    Describe the FFmpeg build extracted under ``root``.
 
-    ``asset`` is the release zip's filename; its ``-g<sha>-`` segment gives the exact
-    upstream commit (the corresponding-source link) and its version segment names the
-    bundle folder.
+    ``asset`` is either a BtbN ``win64-gpl`` release zip filename (its ``-g<sha>-`` segment gives
+    the exact upstream commit, the corresponding-source link, and its version segment names the
+    bundle folder) or a Martin Riedl macOS release build id (``<timestamp>_<version>``, whose
+    source is the upstream ``n<version>`` tag).
     """
     files = tuple(sorted(path.resolve() for path in root.rglob("LICENSE*") if path.is_file()))
+    riedl = MACOS_BUILD_RE.match(asset) if asset else None
+    if riedl is not None:
+        return Component(
+            ecosystem="binary",
+            name="ffmpeg",
+            version=riedl["version"],
+            license=_FFMPEG_LICENSE,
+            source_url=f"https://github.com/FFmpeg/FFmpeg/tree/n{riedl['version']}",
+            license_files=files,
+        )
     commit = _FFMPEG_COMMIT.search(asset) if asset else None
     source_url = (
         f"https://github.com/FFmpeg/FFmpeg/commit/{commit[1]}" if commit else _FFMPEG_FALLBACK_URL
@@ -479,7 +494,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--ffmpeg-asset",
         default=None,
-        help="FFmpeg release zip filename; its -g<sha>- segment gives the source commit link.",
+        help=(
+            "FFmpeg release zip filename (its -g<sha>- segment gives the source commit link) "
+            "or a macOS Riedl build id like 1795207104_9.1."
+        ),
     )
     parser.add_argument(
         "--pyproject",

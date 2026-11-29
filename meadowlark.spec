@@ -47,11 +47,32 @@ ICON = "resources/icons/meadowlark.png" if IS_MACOS else "resources/icons/meadow
 # UPX invalidates macOS code signatures; arm64 macOS refuses to run unsigned code.
 USE_UPX = not IS_MACOS
 
+# macOS ships FFmpeg (scripts/ffmpeg_pin.py fetch-macos) and the licenses folder INSIDE the .app.
+# They must be PyInstaller inputs: anything copied into the bundle after BUNDLE breaks its
+# signature. Windows adds both to dist/ after the build instead (release.yml).
+MACOS_FFMPEG_DIR = Path("build/macos-ffmpeg")
+MACOS_LICENSES_DIR = Path("build/macos-licenses")
+MACOS_FFMPEG_TOOLS = ("ffmpeg", "ffprobe")
+_mac_binaries: list[tuple[str, str]] = []
+_mac_datas: list[tuple[str, str]] = []
+if IS_MACOS:
+    _mac_inputs = [MACOS_FFMPEG_DIR / t for t in MACOS_FFMPEG_TOOLS]
+    _mac_inputs.append(MACOS_LICENSES_DIR / "INVENTORY.txt")
+    _missing = [str(p) for p in _mac_inputs if not p.is_file()]
+    if _missing:
+        raise SystemExit(
+            f"missing macOS bundle input {_missing[0]}; see the build-macos job in "
+            ".github/workflows/release.yml (ffmpeg_pin.py fetch-macos, then collect_licenses.py)"
+        )
+    _mac_binaries = [(str(MACOS_FFMPEG_DIR / t), ".") for t in MACOS_FFMPEG_TOOLS]
+    _mac_datas = [(str(MACOS_LICENSES_DIR), "licenses")]
+
 a = Analysis(
     ["meadowlark.pyw"],
     pathex=[],
     binaries=[
         (str(DENO), "."),
+        *_mac_binaries,
     ],
     datas=copy_metadata("meadowlark")
     + copy_metadata("bgutil-ytdlp-pot-provider")
@@ -64,7 +85,8 @@ a = Analysis(
         # resolves `yt_dlp_plugins` from a real `<sys.path entry>/yt_dlp_plugins/` directory.
         (str(PLUGIN_DIR), "yt_dlp_plugins/extractor"),
         (str(SERVER_DIR), SERVER_DEST),
-    ],
+    ]
+    + _mac_datas,
     hiddenimports=[
         *collect_submodules("yt_dlp"),
         *collect_submodules("yt_dlp_plugins"),
