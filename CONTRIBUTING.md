@@ -35,9 +35,6 @@ Keep PRs focused — one feature or fix per PR.
 - **pre-push** runs `ruff check` and `ruff format --check` so lint failures are caught before CI.
   (It also runs a maintainer-only history scanner when that script exists on the machine; for
   everyone else it prints a one-line "skipped" notice.)
-- **post-commit / post-checkout** rebuild the maintainer's code knowledge graph (`graphify-out/`).
-  Without graphify installed they print a notice and do nothing. Set `GRAPHIFY_SKIP_HOOK=1` to
-  silence post-commit.
 
 ## Reporting Bugs
 
