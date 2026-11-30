@@ -5,7 +5,17 @@ if [ -f "$scanner" ]; then
   # Repo names that are everyday code words (scripts/, .venv/Scripts) only match as
   # owner/name, a GitHub URL or a clone path -- the scanner's "Qualified names" docstring.
   # Don't --allow-path a file for a false positive: that unscans it for every pattern.
-  C:/Python314/python.exe "$scanner" --pre-push || exit 1
+  # First interpreter that really runs Python 3.12+ ("py -3" is the Windows launcher; a bare
+  # python3 can be the Microsoft Store stub, hence the probe). $candidate is unquoted on purpose.
+  ran=0
+  for candidate in "py -3" python3 python; do
+    if $candidate -c "import sys; sys.exit(sys.version_info < (3, 12))" </dev/null >/dev/null 2>&1; then
+      $candidate "$scanner" --pre-push || exit 1
+      ran=1
+      break
+    fi
+  done
+  [ "$ran" = 1 ] || echo "pre-push: no Python 3.12+ interpreter found, public-history check skipped" >&2
 else
   echo "pre-push: $scanner not found, public-history check skipped" >&2
 fi
