@@ -1,6 +1,11 @@
 # Dependabot covers GitHub Actions and the Python lockfile. The pinned FFmpeg build in
 # .github/ffmpeg-pin.yml is bumped by ffmpeg-bump.yml, not Dependabot, because BtbN's builds are
 # release assets rather than a package ecosystem Dependabot can read.
+#
+# cooldown: a release must be 7 days old before Dependabot proposes it, so a hijacked upload is
+# usually caught and yanked first. The uv entry must match `exclude-newer` in pyproject.toml, or
+# Dependabot opens PRs uv refuses to lock. (The yt-dlp family is exempt there for urgent manual
+# bumps; Dependabot is monthly, so it is not the urgent path and keeps the cooldown.)
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -10,6 +15,8 @@ updates:
     open-pull-requests-limit: 2
     commit-message:
       prefix: "ci"
+    cooldown:
+      default-days: 7
     # One PR for all action bumps, so ci.yml and release.yml move together.
     groups:
       actions:
@@ -22,6 +29,8 @@ updates:
     open-pull-requests-limit: 2
     commit-message:
       prefix: "deps"
+    cooldown:
+      default-days: 7
     # bgutil is excluded from the group: the plugin must move with the vendored server
     # (vendor/bgutil-pot-provider/), which Dependabot cannot do, so its bump comes as a
     # PR of its own that tests/test_pot_provider_pin.py turns red. Do the vendor move on

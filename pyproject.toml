@@ -100,5 +100,15 @@ ignore = [
 # Standalone dev/CLI tools, intentionally not an importable package.
 "scripts/**" = ["INP001"]
 
+# Supply-chain cooldown: only resolve PyPI files uploaded 7+ days ago, so a hijacked release is
+# usually yanked before it can reach a lock and a shipped build. uv.lock records the span (P7D)
+# and the cutoff moves only on a new resolution (`uv lock --upgrade`). Dependabot's `cooldown`
+# in .github/dependabot.yml must be at least as long, or it opens PRs uv refuses to lock
+# (tests/test_dependency_cooldown.py). The yt-dlp family is exempt: YouTube breakages (403s,
+# player changes) need a same-day bump, and a 7-day wait would keep downloads broken a week.
+[tool.uv]
+exclude-newer = "7 days"
+exclude-newer-package = { yt-dlp = false, yt-dlp-ejs = false, bgutil-ytdlp-pot-provider = false }
+
 [tool.uv.sources]
 genekit = { git = "https://github.com/TheGeneCode/genekit", subdirectory = "python", tag = "py-v0.5.0" }
