@@ -90,6 +90,9 @@ FAILED_DOWNLOADS_FILE: Final[Path] = RESOURCES_DIR / "failed_downloads.json"
 # announced but had not aired at download time (see src/pending_queue.py). Supersedes
 # LIVE_QUEUE_FILE, which is now read once and migrated.
 PENDING_QUEUE_FILE: Final[Path] = RESOURCES_DIR / "pending_queue.json"
+# Dropped YouTube videos held until SponsorBlock has segments or their wait runs out
+# (see src/sponsorblock_hold.py). Same record conventions as PENDING_QUEUE_FILE.
+SPONSORBLOCK_HOLD_FILE: Final[Path] = RESOURCES_DIR / "sponsorblock_holds.json"
 
 # Playlist files
 PLAYLISTS_DIR: Final[Path] = RESOURCES_DIR / "playlists"
@@ -356,6 +359,14 @@ PODCAST_LOOKAHEAD_MAX_ATTEMPTS: Final[int] = int(
 )
 
 PODCAST_AUTO_CHECK: Final[bool] = os.getenv("VID_DL_PODCAST_AUTO_CHECK", "true").lower() == "true"
+DROP_SPONSORBLOCK_HOLD: Final[bool] = (
+    os.getenv("VID_DL_DROP_SPONSORBLOCK_HOLD", "false").lower() == "true"
+)
+DROP_SPONSORBLOCK_WAIT_HOURS: Final[int] = int(
+    os.getenv("VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS", "24"),
+)
+# Fixed by design (user spec: "rechecked every hour"); not a user setting.
+SPONSORBLOCK_HOLD_RECHECK_MINUTES: Final[int] = 60
 ALWAYS_ON_TOP: Final[bool] = os.getenv("VID_DL_ALWAYS_ON_TOP", "true").lower() == "true"
 APP_UPDATE_AUTO_CHECK: Final[bool] = (
     os.getenv("VID_DL_APP_UPDATE_AUTO_CHECK", "true").lower() == "true"

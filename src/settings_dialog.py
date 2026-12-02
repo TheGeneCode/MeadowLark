@@ -34,6 +34,8 @@ from .config import (
     COOKIES_FILE,
     DEFAULT_AUDIO_FORMAT,
     DEFAULT_VIDEO_FORMAT,
+    DROP_SPONSORBLOCK_HOLD,
+    DROP_SPONSORBLOCK_WAIT_HOURS,
     ENABLED_RESOLUTIONS,
     LABEL_BTN_PODCASTS,
     LABEL_DROP_AUDIO,
@@ -108,6 +110,18 @@ HELP_TEXT: dict[str, str] = {
         "Text shown in the status bar when the app is idle and ready for new downloads."
     ),
     "VID_DL_LABEL_BTN_PODCASTS": "Label for the YT Podcasts button.",
+    "VID_DL_DROP_SPONSORBLOCK_HOLD": (
+        "When enabled, a single YouTube video dropped on any target is held until SponsorBlock\n"
+        "has segments for it, then downloaded. Held videos are rechecked every hour and survive "
+        "restarts.\n"
+        "Videos older than the wait, playlists, live streams and non-YouTube links "
+        "download at once."
+    ),
+    "VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS": (
+        "Longest a dropped video waits for SponsorBlock, counted from when it was published.\n"
+        "After that it downloads without segments. Range: 1-168 hours.\n"
+        "Changing this affects videos dropped afterwards, not ones already held."
+    ),
     "VID_DL_PODCAST_AUTO_CHECK": (
         "When enabled, the app automatically checks your podcast playlists on the schedule below.\n"
         "Disable to run checks manually only."
@@ -180,6 +194,8 @@ def _init_runtime_settings() -> None:
             "VID_DL_LABEL_BTN_PODCASTS": LABEL_BTN_PODCASTS,
             "VID_DL_PODCAST_AUTO_CHECK": PODCAST_AUTO_CHECK,
             "VID_DL_PODCAST_CHECK_INTERVAL_MINUTES": PODCAST_CHECK_INTERVAL_MINUTES,
+            "VID_DL_DROP_SPONSORBLOCK_HOLD": DROP_SPONSORBLOCK_HOLD,
+            "VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS": DROP_SPONSORBLOCK_WAIT_HOURS,
             "VID_DL_VIDEO_FORMAT": DEFAULT_VIDEO_FORMAT,
             "VID_DL_AUDIO_FORMAT": DEFAULT_AUDIO_FORMAT,
             "VID_DL_ALWAYS_ON_TOP": ALWAYS_ON_TOP,
@@ -592,6 +608,31 @@ class SettingsDialog(QDialog):
         form.addRow(QLabel("Check interval:"), _wrap(interval_row))
 
         auto_check.toggled.connect(interval.setEnabled)
+
+        hold_check = QCheckBox(self)
+        hold_check.setChecked(bool(get_setting("VID_DL_DROP_SPONSORBLOCK_HOLD")))
+        help_hold = _make_help_button("VID_DL_DROP_SPONSORBLOCK_HOLD", self)
+        hold_row = QHBoxLayout()
+        hold_row.addWidget(hold_check)
+        hold_row.addWidget(help_hold)
+        hold_row.addStretch()
+        self._edits["VID_DL_DROP_SPONSORBLOCK_HOLD"] = hold_check
+        form.addRow(QLabel("Hold dropped videos for SponsorBlock:"), _wrap(hold_row))
+
+        wait_hours = QSpinBox(self)
+        wait_hours.setRange(1, 168)
+        wait_hours.setSuffix(" h")
+        wait_hours.setValue(get_int_setting("VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS", 24))
+        wait_hours.setEnabled(hold_check.isChecked())
+        help_wait = _make_help_button("VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS", self)
+        wait_row = QHBoxLayout()
+        wait_row.addWidget(wait_hours)
+        wait_row.addWidget(help_wait)
+        wait_row.addStretch()
+        self._edits["VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS"] = wait_hours
+        form.addRow(QLabel("Max wait for SponsorBlock:"), _wrap(wait_row))
+
+        hold_check.toggled.connect(wait_hours.setEnabled)
 
         tab.setLayout(form)
         return tab

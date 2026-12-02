@@ -30,13 +30,11 @@ from src.podcast_filtering import (
     parse_video_timestamp,
 )
 from src.podcast_helpers import fetch_latest_accessible_entry
+from src.qt_threads import shutdown_qthread
 from src.settings_dialog import get_int_setting, get_setting
 from src.status_icons import StatusIcon, status_icon
 from src.window_base import WindowState
 from src.ydl_options import build_podcast_outtmpl, podcast_base_dir
-
-THREAD_QUIT_TIMEOUT_MS = 2000
-THREAD_TERMINATE_TIMEOUT_MS = 1000
 
 
 def _make_podcast_status_entry(
@@ -622,22 +620,7 @@ class PodcastCheckMixin(WindowState):
         try:
             if worker and hasattr(worker, "request_stop"):
                 worker.request_stop()
-            if thread.isRunning():
-                self.logEdit.appendPlainText("Shutting down podcast worker thread...")
-                thread.quit()
-                # Wait a short while for clean exit
-                if not thread.wait(THREAD_QUIT_TIMEOUT_MS):
-                    self.logEdit.appendPlainText(
-                        "Podcast worker did not exit; terminating thread.",
-                    )
-                    try:
-                        thread.terminate()
-                    except (RuntimeError, OSError) as e:
-                        self.logEdit.appendPlainText(
-                            f"Error terminating podcast thread: {e}",
-                        )
-                        log_exception(e, "Error terminating podcast thread")
-                    thread.wait(THREAD_TERMINATE_TIMEOUT_MS)
+            shutdown_qthread(thread, name="podcast worker thread", log=self.logEdit.appendPlainText)
         except (RuntimeError, OSError) as e:
             self.logEdit.appendPlainText(f"Error shutting down podcast thread: {e}")
             log_exception(e, "Error shutting down podcast thread")

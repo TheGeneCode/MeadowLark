@@ -110,7 +110,7 @@ from src.settings_dialog import (
     _init_runtime_settings,
 )
 from src.ui_classes import PlaylistDialog
-from src.url_utils import host_matches
+from src.url_utils import host_matches, strip_watch_later
 from src.version_utils import is_app_update_available, is_yt_dlp_update_available
 from src.window_download_lists import DownloadListsMixin
 from src.window_layout import LayoutMixin
@@ -412,7 +412,7 @@ class MyWindow(
             properties["match_filter"] = self.make_match_filter(source)
 
         # strip out unnecessary parts of URL if dropping from Watch Later
-        urls = [url.split("&list=WL")[0] for url in urls]
+        urls = [strip_watch_later(url) for url in urls]
 
         if not skip_playlist_dialog:
             # Handle individual playlist dialog. Accepting it promotes the source

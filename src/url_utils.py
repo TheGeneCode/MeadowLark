@@ -32,6 +32,11 @@ def host_matches(url: str | None, *domains: str) -> bool:
     return any(host == d or host.endswith(f".{d}") for d in domains)
 
 
+def strip_watch_later(url: str) -> str:
+    """Strip a Watch Later drag's ``&list=WL`` suffix; other URLs pass through unchanged."""
+    return url.split("&list=WL", maxsplit=1)[0]
+
+
 def extract_video_id(url: str | None) -> str | None:
     """Return the YouTube video ID from a watch URL or youtu.be short URL, or None."""
     if not url:
