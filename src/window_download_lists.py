@@ -33,6 +33,7 @@ from src.pending_queue import (
 from src.playlist_entry import playlist_entry_target
 from src.playlist_utils import detect_site_from_urls, load_playlist_comments_for_source
 from src.podcast_filtering import append_downloaded_video_ids
+from src.record_table_dialog import refocus_dialog
 from src.release_status import is_not_yet_released, parse_relative_release, to_release_at
 from src.resolutions import source_key
 from src.settings_dialog import enabled_heights
@@ -107,19 +108,8 @@ class DownloadListsMixin(WindowState):
 
     def _show_pending_downloads(self) -> None:
         """Open (or refocus) the non-blocking pending-downloads dialog."""
-        existing = self._pending_dialog
-        if existing is not None:
-            try:
-                # Closing the dialog only hides it (no WA_DeleteOnClose), so a cached
-                # instance may be alive but invisible; show() is what makes the button
-                # work on every click, not just the first.
-                existing.show()
-                existing.raise_()
-                existing.activateWindow()
-            except RuntimeError as exc:
-                log_exception(exc, "Failed to focus pending-downloads dialog")
-            else:
-                return
+        if refocus_dialog(self._pending_dialog, "Failed to focus pending-downloads dialog"):
+            return
 
         dialog = PendingDownloadsDialog(load_pending_queue(self.pending_queue_path), self)
         dialog.download_now_requested.connect(self._download_pending_now)
@@ -217,19 +207,8 @@ class DownloadListsMixin(WindowState):
 
     def _show_failed_downloads(self) -> None:
         """Open (or refocus) the non-blocking failed-downloads dialog."""
-        existing = self._failed_dialog
-        if existing is not None:
-            try:
-                # Closing the dialog only hides it (no WA_DeleteOnClose), so a
-                # cached instance may be alive but invisible; show() is what
-                # makes the button work on every click, not just the first.
-                existing.show()
-                existing.raise_()
-                existing.activateWindow()
-            except RuntimeError as exc:
-                log_exception(exc, "Failed to focus failed-downloads dialog")
-            else:
-                return
+        if refocus_dialog(self._failed_dialog, "Failed to focus failed-downloads dialog"):
+            return
 
         dialog = FailedDownloadsDialog(load_failed_downloads(FAILED_DOWNLOADS_FILE), self)
         dialog.retry_requested.connect(self._retry_failed_downloads)

@@ -232,36 +232,22 @@
                 }
             }
         ],
-        "./src/pending_downloads_dialog.py": [
+        "./src/podcast_filtering.py": [
             {
-                "code": "reportOptionalMemberAccess",
+                "code": "reportArgumentType",
                 "range": {
-                    "startColumn": 15,
-                    "endColumn": 35,
+                    "startColumn": 34,
+                    "endColumn": 58,
                     "lineCount": 1
                 }
-            },
+            }
+        ],
+        "./src/record_table_dialog.py": [
             {
                 "code": "reportOptionalMemberAccess",
                 "range": {
-                    "startColumn": 15,
-                    "endColumn": 35,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 35,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 35,
+                    "startColumn": 19,
+                    "endColumn": 39,
                     "lineCount": 1
                 }
             },
@@ -358,16 +344,6 @@
                 "range": {
                     "startColumn": 41,
                     "endColumn": 52,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/podcast_filtering.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 34,
-                    "endColumn": 58,
                     "lineCount": 1
                 }
             }

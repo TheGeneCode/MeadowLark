@@ -12,6 +12,7 @@ from src.config import (
     SPONSORBLOCK_HOLD_FILE,
     SPONSORBLOCK_HOLD_RECHECK_MINUTES,
 )
+from src.held_downloads_dialog import HeldDownloadsDialog
 from src.logging_utils import get_local_timestamp, log_exception
 from src.pending_queue import (
     load_pending_queue,
@@ -21,6 +22,7 @@ from src.pending_queue import (
 )
 from src.podcast_filtering import load_downloaded_video_ids
 from src.qt_threads import shutdown_qthread, start_call_thread
+from src.record_table_dialog import refocus_dialog
 from src.release_status import format_release_at
 from src.resolutions import source_key
 from src.settings_dialog import enabled_heights, get_int_setting, get_setting
@@ -36,7 +38,7 @@ from src.window_base import WindowState
 from src.ydl_options import resolve_cookiefile
 
 if TYPE_CHECKING:
-    from PyQt6.QtWidgets import QDialog
+    from src.record_table_dialog import RecordTableDialog
 
 # Same range the Settings spin box enforces; a hand-edited .env value is not range-checked.
 MIN_WAIT_HOURS = 1
@@ -88,7 +90,7 @@ class SponsorBlockHoldMixin(WindowState):
         self.sponsorblock_hold_path = SPONSORBLOCK_HOLD_FILE
         self._hold_threads: dict[QThread, QObject] = {}
         self._hold_recheck_running = False
-        self._held_dialog: QDialog | None = None
+        self._held_dialog: RecordTableDialog | None = None
         self.sponsorblock_hold_timer = QTimer(self)
         self.sponsorblock_hold_timer.setInterval(SPONSORBLOCK_HOLD_RECHECK_MINUTES * 60 * 1000)
         self.sponsorblock_hold_timer.timeout.connect(self.check_sponsorblock_holds)
@@ -334,8 +336,41 @@ class SponsorBlockHoldMixin(WindowState):
         except Exception as exc:
             log_exception(exc, "SponsorBlock hold: could not remove holds")
 
+    def _download_held_now(self, records: list[dict]) -> None:
+        """Release held Videos immediately, skipping any a stale dialog no longer has stored."""
+        try:
+            stored = {r.get("url") for r in load_pending_queue(self.sponsorblock_hold_path)}
+        except Exception as exc:
+            log_exception(exc, "SponsorBlock hold: could not read the hold store")
+            return
+        present = [r for r in records if r.get("url") in stored]
+        if present:
+            self._release_held(present, "download now")
+
     def _on_holds_changed(self, records: list[dict]) -> None:
-        """Refresh hold UI (button count, open dialog). Filled in by phase 3."""
+        """Refresh hold UI: top-bar count button and, when open, the holds dialog."""
+        self.buttonHeld.setText(f"SB {len(records)}")
+        self.buttonHeld.setVisible(bool(records))
+        if self._held_dialog is not None:
+            try:
+                self._held_dialog.set_records(records)
+            except RuntimeError:
+                # The Qt object was deleted without `destroyed` reaching us.
+                self._held_dialog = None
+
+    def _show_held_downloads(self) -> None:
+        """Open (or refocus) the non-blocking SponsorBlock holds dialog."""
+        if refocus_dialog(self._held_dialog, "Failed to focus SponsorBlock holds dialog"):
+            return
+        dialog = HeldDownloadsDialog(load_pending_queue(self.sponsorblock_hold_path), self)
+        dialog.download_now_requested.connect(self._download_held_now)
+        dialog.remove_requested.connect(self._remove_held)
+        dialog.destroyed.connect(self._on_held_dialog_destroyed)
+        dialog.show()
+        self._held_dialog = dialog
+
+    def _on_held_dialog_destroyed(self) -> None:
+        self._held_dialog = None
 
     def _shutdown_hold_threads(self) -> None:
         """

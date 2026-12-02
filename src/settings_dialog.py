@@ -72,6 +72,8 @@ from .version_utils import (
 # Help text for every setting key
 # ============================================================================
 
+# "\n" only ends a sentence or paragraph — never pre-wrap to a width. QMessageBox
+# soft-wraps any line past its width limit, so a mid-sentence break leaves a stub line.
 HELP_TEXT: dict[str, str] = {
     "VID_DL_VIDEO_STORAGE_DIR": (
         "Directory where downloaded videos are saved.\n"
@@ -83,9 +85,9 @@ HELP_TEXT: dict[str, str] = {
     ),
     "VID_DL_ENABLED_RESOLUTIONS": (
         "Which resolution presets appear as drop targets and playlist buttons.\n\n"
-        "Each preset downloads the best available quality at or below its height, so a\n"
-        "video that only exists at a lower resolution still downloads — it is not\n"
-        "skipped. If a resolution is blocked by YouTube, the app automatically retries\n"
+        "Each preset downloads the best available quality at or below its height, so a "
+        "video that only exists at a lower resolution still downloads — it is not "
+        "skipped. If a resolution is blocked by YouTube, the app automatically retries "
         "at the next lower preset you have enabled.\n\n"
         "At least one must stay checked."
     ),
@@ -111,7 +113,7 @@ HELP_TEXT: dict[str, str] = {
     ),
     "VID_DL_LABEL_BTN_PODCASTS": "Label for the YT Podcasts button.",
     "VID_DL_DROP_SPONSORBLOCK_HOLD": (
-        "When enabled, a single YouTube video dropped on any target is held until SponsorBlock\n"
+        "When enabled, a single YouTube video dropped on any target is held until SponsorBlock "
         "has segments for it, then downloaded. Held videos are rechecked every hour and survive "
         "restarts.\n"
         "Videos older than the wait, playlists, live streams and non-YouTube links "
@@ -146,7 +148,7 @@ HELP_TEXT: dict[str, str] = {
         "If a new version is found you are prompted to download it. Disable to opt out."
     ),
     "VID_DL_MARK_WATCHED": (
-        "When enabled, downloaded YouTube videos are automatically marked as watched\n"
+        "When enabled, downloaded YouTube videos are automatically marked as watched "
         "in your YouTube account.\n\n"
         "Requires a cookies.txt file with an active YouTube login session.\n"
         "Configure your cookies.txt path in the Playlists tab."

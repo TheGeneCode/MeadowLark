@@ -426,7 +426,7 @@ def test_show_pending_downloads_recovers_when_cached_dialog_was_deleted_by_qt(
     mod = owner_module(vd, "_show_pending_downloads")
     with (
         patch.object(mod, "PendingDownloadsDialog", _FakeDialog),
-        patch.object(mod, "log_exception") as mock_log,
+        patch("src.record_table_dialog.log_exception") as mock_log,
     ):
         win._show_pending_downloads()
 

@@ -25,6 +25,8 @@ class _Host(mod.SponsorBlockHoldMixin):
         self.handle_log_entry = self.log
         self._hold_threads = {}
         self._hold_recheck_running = False
+        self.buttonHeld = Mock()
+        self._held_dialog = None
 
     def logged(self) -> str:
         return "\n".join(c.args[0] for c in self.log.call_args_list)
@@ -286,3 +288,105 @@ def test_release_held_removes_before_requesting(host):
 @pytest.mark.parametrize(("hours", "expected"), [(0, 1), (1, 1), (168, 168), (169, 168)])
 def test_clamp_wait_hours(hours, expected):
     assert mod.clamp_wait_hours(hours) == expected
+
+
+# --- UI glue ------------------------------------------------------------------
+
+
+class _FakeHeldDialog:
+    def __init__(self, *, raises: bool = False) -> None:
+        self.raises = raises
+        self.set_records_calls: list = []
+
+    def set_records(self, records) -> None:
+        if self.raises:
+            msg = "deleted"
+            raise RuntimeError(msg)
+        self.set_records_calls.append(records)
+
+
+def test_holds_changed_updates_button_and_dialog(host):
+    dialog = _FakeHeldDialog()
+    host._held_dialog = dialog
+    records = [_record(URL_X), _record(URL_Y)]
+
+    host._on_holds_changed(records)
+
+    host.buttonHeld.setText.assert_called_with("SB 2")
+    host.buttonHeld.setVisible.assert_called_with(True)
+    assert dialog.set_records_calls == [records]
+
+
+def test_holds_changed_empty_hides_button(host):
+    host._on_holds_changed([])
+
+    host.buttonHeld.setVisible.assert_called_with(False)
+
+
+def test_holds_changed_dead_dialog_cleared(host):
+    host._held_dialog = _FakeHeldDialog(raises=True)
+
+    host._on_holds_changed([_record(URL_X)])
+
+    assert host._held_dialog is None
+
+
+def test_show_held_downloads_creates_wires_and_reuses_dialog(host, monkeypatch):
+    save_pending_queue(host.sponsorblock_hold_path, [_record(URL_X)])
+    dialog = Mock()
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(mod, "HeldDownloadsDialog", factory)
+
+    host._show_held_downloads()
+
+    factory.assert_called_once_with([_record(URL_X)], host)
+    dialog.download_now_requested.connect.assert_called_once_with(host._download_held_now)
+    dialog.remove_requested.connect.assert_called_once_with(host._remove_held)
+    dialog.destroyed.connect.assert_called_once_with(host._on_held_dialog_destroyed)
+    dialog.show.assert_called_once()
+    assert host._held_dialog is dialog
+
+    host._show_held_downloads()
+
+    factory.assert_called_once()
+    assert dialog.raise_.called
+
+
+def test_show_held_downloads_dead_dialog_is_recreated(host, monkeypatch):
+    dead = Mock()
+    dead.show.side_effect = RuntimeError("deleted")
+    host._held_dialog = dead
+    fresh = Mock()
+    monkeypatch.setattr(mod, "HeldDownloadsDialog", Mock(return_value=fresh))
+    monkeypatch.setattr("src.record_table_dialog.log_exception", Mock())
+
+    host._show_held_downloads()
+
+    assert host._held_dialog is fresh
+
+
+def test_held_dialog_destroyed_clears_reference(host):
+    host._held_dialog = _FakeHeldDialog()
+
+    host._on_held_dialog_destroyed()
+
+    assert host._held_dialog is None
+
+
+def test_download_held_now_releases(host, monkeypatch):
+    monkeypatch.setattr(mod, "enabled_heights", lambda: (1080,))
+    a = _record(URL_X)
+    upsert_pending(host.sponsorblock_hold_path, a)
+
+    host._download_held_now([a])
+
+    assert _urls(host.sponsorblock_hold_path) == []
+    host.request_detected.assert_called_once_with([URL_X], "1080")
+
+
+def test_download_held_now_skips_records_no_longer_stored(host, monkeypatch):
+    monkeypatch.setattr(mod, "enabled_heights", lambda: (1080,))
+
+    host._download_held_now([_record(URL_X)])
+
+    host.request_detected.assert_not_called()

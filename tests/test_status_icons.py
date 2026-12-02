@@ -68,7 +68,12 @@ class _RealLayoutHost(QWidget):
         super().__init__()
         self._pending_dialog = None
         self.playlist_button_clicked = lambda _name: None
-        for slot in ("_open_settings", "_show_failed_downloads", "_show_pending_downloads"):
+        for slot in (
+            "_open_settings",
+            "_show_failed_downloads",
+            "_show_pending_downloads",
+            "_show_held_downloads",
+        ):
             setattr(self, slot, lambda: None)
         self._show_podcast_status = lambda: None
 
