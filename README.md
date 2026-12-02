@@ -248,8 +248,8 @@ Each preset downloads the best available quality at or below its height — a vi
 |---|---|
 | **Auto-check podcasts** | When on, the app automatically checks your podcast playlist file for new episodes |
 | **Check interval** | How often to check, in minutes (5–1440). Default is 60 minutes. |
-| **Hold dropped videos for SponsorBlock** | Off by default. Saved but not yet active: the hold itself is still in development |
-| **Max wait for SponsorBlock** | Longest hold, in hours after publish (1–168). Default is 24. Not yet active |
+| **Hold dropped videos for SponsorBlock** | Off by default. A freshly published YouTube video dropped on a Drop Target waits until SponsorBlock has segments for it, then downloads. Held videos survive restarts and are rechecked hourly and at startup; progress shows in the log. Playlists, Skip Download and already-archived videos are not held, and neither are `/shorts/` and `/live/` links |
+| **Max wait for SponsorBlock** | Longest hold, in hours after publish (1–168). Default is 24. The video then downloads without segments |
 
 ---
 
@@ -497,8 +497,8 @@ Advanced users can override defaults by editing the `.env` file in `AppData\Roam
 | `VID_DL_LIVE_QUEUE_CHECK_INTERVAL_MINUTES` | `30` | Live queue polling interval |
 | `VID_DL_PODCAST_LOOKAHEAD_MAX_ATTEMPTS` | `5` | Max lookahead attempts for podcast fetching |
 | `VID_DL_MERGE_OUTPUT_FORMAT` | `mp4` | Merge output container format |
-| `VID_DL_DROP_SPONSORBLOCK_HOLD` | `false` | Hold dropped YouTube videos until SponsorBlock has segments (not yet active) |
-| `VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS` | `24` | Hours after publish before downloading without segments, 1–168 (not yet active) |
+| `VID_DL_DROP_SPONSORBLOCK_HOLD` | `false` | Hold dropped YouTube videos until SponsorBlock has segments |
+| `VID_DL_DROP_SPONSORBLOCK_WAIT_HOURS` | `24` | Hours after publish before downloading without segments, 1–168 |
 | `VID_DL_APP_UPDATE_AUTO_CHECK` | `true` | Check for a new app release once per week at startup (set to `false` to opt out) |
 | `VID_DL_APP_UPDATE_LAST_CHECKED` | _(empty)_ | ISO date of the last automatic update check; written by the app, not normally set by hand |
 | `VID_DL_MARK_WATCHED` | `false` | Auto-mark downloaded YouTube videos as watched via cookies session (requires valid `cookies.txt`) |

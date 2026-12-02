@@ -117,6 +117,7 @@ from src.window_layout import LayoutMixin
 from src.window_podcast_check import PodcastCheckMixin
 from src.window_podcast_status import PodcastStatusMixin
 from src.window_settings import SettingsUpdatesMixin
+from src.window_sponsorblock_hold import SponsorBlockHoldMixin
 from src.ydl_options import (
     build_base_ydl_opts,
     get_source_options,
@@ -154,6 +155,7 @@ class MyWindow(
     PodcastCheckMixin,
     PodcastStatusMixin,
     DownloadListsMixin,
+    SponsorBlockHoldMixin,
     SettingsUpdatesMixin,
     QWidget,
 ):
@@ -188,6 +190,7 @@ class MyWindow(
         self._setup_queue_and_downloader()
         self._setup_timers()
         self._setup_podcast_state()
+        self._setup_sponsorblock_hold()
 
         self._failed_dialog: FailedDownloadsDialog | None = None
         self._refresh_failed_button()
@@ -643,6 +646,7 @@ class MyWindow(
         try:
             self._save_open_dialog_geometry()
             self._shutdown_podcast_thread()
+            self._shutdown_hold_threads()
         finally:
             super().closeEvent(event)
 

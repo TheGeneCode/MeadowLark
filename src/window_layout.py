@@ -157,7 +157,7 @@ class LayoutMixin(WindowState):
         tile = DropLabel(
             drop_text,
             preset.color,
-            self.request_detected,
+            self.on_urls_dropped,
             source_key=source_key(height),
             text_color=preset.text_color,
             min_size=min_size,
@@ -229,7 +229,7 @@ class LayoutMixin(WindowState):
         self.labelAudio = DropLabel(
             get_str_setting("VID_DL_LABEL_DROP_AUDIO", LABEL_DROP_AUDIO),
             "#FF9843",
-            self.request_detected,
+            self.on_urls_dropped,
             source_key="audio",
             text_color="#1A1B2E",
             min_size=min_size,

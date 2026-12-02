@@ -73,6 +73,9 @@ def _make_window(vd, tmp_path: Path):
         def request_detected(self, urls: list, source: str) -> None:
             self.requested.append((urls, source))
 
+        def on_urls_dropped(self, urls: list, source: str) -> None:
+            self.request_detected(urls, source)
+
         def _show_podcast_status(self) -> None:
             pass
 
