@@ -8,7 +8,8 @@ dependencies = [
     "deno>=2.5.4",
     "python-dotenv>=1.0.0",
     "hurry-filesize>=0.9",
-    "pyqt6>=6.9.1",
+    # 6.12.1 stubs break basedpyright: signal `arguments` has no default, `parent` is `Self`.
+    "pyqt6>=6.9.1,!=6.12.1",
     "requests>=2.32.5",
     "wakepy>=0.10.2.post1",
     "bgutil-ytdlp-pot-provider>=2.0.2",
@@ -111,4 +112,4 @@ exclude-newer = "7 days"
 exclude-newer-package = { yt-dlp = false, yt-dlp-ejs = false, bgutil-ytdlp-pot-provider = false }
 
 [tool.uv.sources]
-genekit = { git = "https://github.com/TheGeneCode/genekit", subdirectory = "python", tag = "py-v0.5.0" }
+genekit = { git = "https://github.com/TheGeneCode/genekit", subdirectory = "python", tag = "py-v0.6.0" }
