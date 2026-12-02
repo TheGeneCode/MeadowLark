@@ -111,4 +111,4 @@ exclude-newer = "7 days"
 exclude-newer-package = { yt-dlp = false, yt-dlp-ejs = false, bgutil-ytdlp-pot-provider = false }
 
 [tool.uv.sources]
-genekit = { git = "https://github.com/TheGeneCode/genekit", subdirectory = "python", tag = "py-v0.5.0" }
+genekit = { git = "https://github.com/TheGeneCode/genekit", subdirectory = "python", tag = "py-v0.6.0" }
