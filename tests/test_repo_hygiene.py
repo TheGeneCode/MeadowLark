@@ -101,6 +101,7 @@ def test_readme_images_still_tracked(path: str) -> None:
         "resources/archive.txt",
         "resources/failed_downloads.json",
         "resources/pending_queue.json",
+        "resources/sponsorblock_holds.json",
         ".env",
     ],
 )

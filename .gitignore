@@ -19,6 +19,8 @@ resources/failed_downloads.json
 # Per-user deferred-download state (live/premiere URLs awaiting airtime).
 # load_pending_queue() returns [] when the file is absent, so a clean checkout is fine.
 resources/pending_queue.json
+# Per-user SponsorBlock hold state.
+resources/sponsorblock_holds.json
 # Legacy live-queue file the pending-queue migration renames on first run.
 resources/live_queue.txt.migrated
 # yt-dlp verbose capture (VID_DL_YTDLP_VERBOSE). Contains PO tokens, visitor data
