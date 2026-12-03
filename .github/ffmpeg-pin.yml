@@ -7,9 +7,9 @@
 #
 # It is deliberately NOT under .github/workflows/: the bump workflow pushes it with
 # GITHUB_TOKEN, and GitHub refuses token pushes that modify workflow files.
-FFMPEG_TAG: autobuild-2026-10-31-12-59
-FFMPEG_ASSET: ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip
-FFMPEG_SHA256: 693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9
+FFMPEG_TAG: autobuild-2026-11-30-12-45
+FFMPEG_ASSET: ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip
+FFMPEG_SHA256: 9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14
 
 # macOS (Apple Silicon): a static release build from https://ffmpeg.martin-riedl.de, bundled into
 # the .app by release.yml (scripts/ffmpeg_pin.py fetch-macos). Not touched by ffmpeg-bump.yml.
