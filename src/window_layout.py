@@ -3,6 +3,7 @@
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QGridLayout,
     QHBoxLayout,
@@ -117,12 +118,16 @@ class LayoutMixin(WindowState):
         # Hourglass is a painted icon (no Linux text font has U+23F3); the count is the text.
         self.buttonPending = QPushButton(status_icon(StatusIcon.WAITING), "")
         self.buttonPending.setToolTip("Pending downloads — waiting to become available")
-        self.buttonPending.setStyleSheet("color:#8a6d3b;font-weight:bold;")
+        # Fusion follows the system scheme, so pick colours that read on either.
+        dark = QApplication.palette().button().color().lightness() < 128
+        pending_color = "#f0c674" if dark else "#6b5020"
+        self.buttonPending.setStyleSheet(f"color:{pending_color};font-weight:bold;")
         self.buttonPending.clicked.connect(self._show_pending_downloads)
         self.buttonPending.setVisible(False)
         self.buttonHeld = QPushButton(status_icon(StatusIcon.WAITING), "")
         self.buttonHeld.setToolTip("Held for SponsorBlock — dropped videos waiting for segments")
-        self.buttonHeld.setStyleSheet("color:#2a6f97;font-weight:bold;")
+        held_color = "#7fd0ff" if dark else "#1b5373"
+        self.buttonHeld.setStyleSheet(f"color:{held_color};font-weight:bold;")
         self.buttonHeld.clicked.connect(self._show_held_downloads)
         self.buttonHeld.setVisible(False)
 
