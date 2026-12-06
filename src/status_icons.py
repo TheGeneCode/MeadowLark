@@ -29,6 +29,8 @@ class StatusIcon(Enum):
     BUSY = "busy"
     WARNING = "warning"
     UNKNOWN = "unknown"
+    UPDATE = "update"
+    UPDATE_FAILED = "update_failed"
 
 
 def _round_pen(color: QColor, width: float) -> QPen:
@@ -111,7 +113,29 @@ def _paint_unknown(painter: QPainter) -> None:
     painter.drawText(QRectF(0, 0, _SIZE, _SIZE), Qt.AlignmentFlag.AlignCenter, "?")
 
 
+def _paint_download_arrow(painter: QPainter, color_name: str) -> None:
+    """Heavy filled down arrow resting on a tray bar; reads clearly at 16-24 px."""
+    color = QColor(color_name)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    arrow = [(24, 6), (40, 6), (40, 28), (52, 28), (32, 46), (12, 28), (24, 28)]
+    painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in arrow]))
+    painter.drawRoundedRect(QRectF(10, 51, 44, 8), 4, 4)
+
+
+def _paint_update(painter: QPainter) -> None:
+    """Blue download arrow: a yt-dlp update is available."""
+    _paint_download_arrow(painter, "#2f7fd1")
+
+
+def _paint_update_failed(painter: QPainter) -> None:
+    """Red download arrow: the update attempt failed."""
+    _paint_download_arrow(painter, "#d9534f")
+
+
 _PAINTERS: dict[StatusIcon, Callable[[QPainter], None]] = {
+    StatusIcon.UPDATE: _paint_update,
+    StatusIcon.UPDATE_FAILED: _paint_update_failed,
     StatusIcon.OK: _paint_ok,
     StatusIcon.WAITING: _paint_waiting,
     StatusIcon.BUSY: _paint_busy,

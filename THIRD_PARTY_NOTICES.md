@@ -25,6 +25,7 @@ MeadowLark's corresponding source for any release is the matching `vX.Y.Z` tag o
 | FFmpeg | GPL-3.0-or-later | <https://ffmpeg.org/> |
 | bgutil PO-token server (vendored) | GPL-3.0 | <https://github.com/Brainicism/bgutil-ytdlp-pot-provider> |
 | Python runtime | PSF-2.0 | <https://www.python.org/> |
+| SponsorBlock logo (`resources/icons/sponsorblock.png`, by @munadikieh) | GPL-3.0 | <https://github.com/ajayyy/SponsorBlock> |
 
 The vendored bgutil server lives in `vendor/bgutil-pot-provider/` with its upstream
 [LICENSE](vendor/bgutil-pot-provider/LICENSE); its npm dependencies are covered by the generated

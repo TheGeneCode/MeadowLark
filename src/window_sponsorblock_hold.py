@@ -349,7 +349,7 @@ class SponsorBlockHoldMixin(WindowState):
 
     def _on_holds_changed(self, records: list[dict]) -> None:
         """Refresh hold UI: top-bar count button and, when open, the holds dialog."""
-        self.buttonHeld.setText(f"SB {len(records)}")
+        self.buttonHeld.setText(str(len(records)))
         self.buttonHeld.setVisible(bool(records))
         if self._held_dialog is not None:
             try:

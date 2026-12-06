@@ -1,7 +1,7 @@
 """Main-window layout: resolution tile grid, top buttons and podcast container."""
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -105,7 +105,9 @@ class LayoutMixin(WindowState):
 
     def _build_top_buttons(self) -> QWidget:
         """Build the top-row button strip (pending/failed/update/settings)."""
-        self.buttonUpdate = QPushButton("⤓")
+        # Painted (not a text glyph): U+2913 renders as a hairline in most fonts.
+        self.buttonUpdate = QPushButton(status_icon(StatusIcon.UPDATE), "")
+        self.buttonUpdate.setToolTip("Update yt-dlp")
         self.buttonUpdate.clicked.connect(lambda: self.request_detected([], "Update"))
         self.buttonUpdate.setVisible(True)
         self.buttonSettings = QPushButton("⚙")
@@ -124,7 +126,8 @@ class LayoutMixin(WindowState):
         self.buttonPending.setStyleSheet(f"color:{pending_color};font-weight:bold;")
         self.buttonPending.clicked.connect(self._show_pending_downloads)
         self.buttonPending.setVisible(False)
-        self.buttonHeld = QPushButton(status_icon(StatusIcon.WAITING), "")
+        # SponsorBlock logo (GPL-3.0, credit in THIRD_PARTY_NOTICES.md); the count is the text.
+        self.buttonHeld = QPushButton(QIcon("icons:sponsorblock.png"), "")
         self.buttonHeld.setToolTip("Held for SponsorBlock — dropped videos waiting for segments")
         held_color = "#7fd0ff" if dark else "#1b5373"
         self.buttonHeld.setStyleSheet(f"color:{held_color};font-weight:bold;")

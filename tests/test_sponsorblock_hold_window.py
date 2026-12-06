@@ -312,7 +312,7 @@ def test_holds_changed_updates_button_and_dialog(host):
 
     host._on_holds_changed(records)
 
-    host.buttonHeld.setText.assert_called_with("SB 2")
+    host.buttonHeld.setText.assert_called_with("2")
     host.buttonHeld.setVisible.assert_called_with(True)
     assert dialog.set_records_calls == [records]
 

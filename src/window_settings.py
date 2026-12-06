@@ -22,6 +22,7 @@ from src.resolutions import (
     playlist_file_key,
 )
 from src.settings_dialog import SettingsDialog, _persist_setting, get_setting
+from src.status_icons import StatusIcon, status_icon
 from src.window_base import WindowState
 
 logger = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ class SettingsUpdatesMixin(WindowState):
         """
         uv_path = shutil.which("uv")
         if uv_path is None:
-            self.buttonUpdate.setStyleSheet("color: red;")
+            self.buttonUpdate.setIcon(status_icon(StatusIcon.UPDATE_FAILED))
             return
 
         # 1. Update the lockfile to the latest yt-dlp
@@ -198,4 +199,4 @@ class SettingsUpdatesMixin(WindowState):
             sys.exit()
         else:
             # Update failed or no version change
-            self.buttonUpdate.setStyleSheet("color: red;")
+            self.buttonUpdate.setIcon(status_icon(StatusIcon.UPDATE_FAILED))
