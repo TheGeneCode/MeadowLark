@@ -12,13 +12,13 @@ permissions:
   contents: read
 
 jobs:
-  # Same test/lint/typecheck jobs as every push. A red suite never reaches the build, except
-  # the macOS test legs: macOS is experimental, so their failure (often no runner at all)
-  # must not hold the Windows release.
+  # Same test/lint/typecheck jobs as every push, minus the macOS test legs. A red suite never
+  # reaches the build. macOS is experimental and its hosted runners are often unschedulable,
+  # which must not hold the Windows release; build-macos smoke-tests the .app on its own.
   ci:
     uses: ./.github/workflows/ci.yml
     with:
-      macos-advisory: true
+      skip-macos-tests: true
 
   build:
     needs: ci

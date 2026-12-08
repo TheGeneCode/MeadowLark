@@ -280,35 +280,50 @@ def test_release_build_waits_on_the_whole_ci_workflow() -> None:
     assert "ci" in needs, f"release build no longer waits on ci: needs={needs!r}"
 
 
-_MACOS_ADVISORY_INPUT = "macos-advisory"
+_SKIP_MACOS_INPUT = "skip-macos-tests"
+_SKIP_MACOS_EXCLUDE = {"os": f"${{{{ inputs.{_SKIP_MACOS_INPUT} && 'macos-latest' || '' }}}}"}
 
 
-def test_release_ci_gate_treats_macos_test_legs_as_advisory() -> None:
+def test_release_ci_gate_drops_macos_test_legs() -> None:
     """
     An unschedulable macOS runner must not block the Windows release.
 
-    GitHub-hosted macOS arm64 capacity runs out often enough that a leg can fail with
-    "job was not acquired by Runner" without running a single step (v0.5.2, 2026-12-07).
-    Because `build: needs: ci` waits on every called job, that one leg held the shipped
-    platform's release, even though release.yml treats macOS as experimental (its own
-    `build-macos` smoke tests gate the .app). release.yml opts in through a `workflow_call`
-    input, so push/PR CI keeps macOS legs blocking (`inputs` is empty there).
+    GitHub-hosted macOS arm64 capacity runs out often enough that a leg ends `cancelled`
+    ("job was not acquired by Runner", 0 steps) -- v0.5.2, v0.5.3, v0.5.4. Because
+    `build: needs: ci` waits on every called job, that one leg held the shipped platform's
+    release. `continue-on-error` was tried in v0.5.4 and does not help: it forgives
+    `failure`, not `cancelled`. So release.yml drops the macOS legs outright through a
+    `workflow_call` input; build-macos smoke-tests the .app on its own. Push/PR CI keeps
+    macOS (`inputs` is empty there, so the exclude matches nothing -- the eight-leg shape
+    test covers that side).
     """
     ci = load_workflow("ci.yml")
     call = triggers(ci)["workflow_call"]
-    assert call["inputs"][_MACOS_ADVISORY_INPUT]["type"] == "boolean"
-    assert call["inputs"][_MACOS_ADVISORY_INPUT]["default"] is False
+    assert call["inputs"][_SKIP_MACOS_INPUT]["type"] == "boolean"
+    assert call["inputs"][_SKIP_MACOS_INPUT]["default"] is False
 
-    continue_on_error = ci["jobs"]["test"].get("continue-on-error")
-    assert continue_on_error == (
-        f"${{{{ matrix.os == 'macos-latest' && inputs.{_MACOS_ADVISORY_INPUT} }}}}"
-    ), f"test job continue-on-error is {continue_on_error!r}; advisory must be macOS-only"
+    excludes = ci["jobs"]["test"]["strategy"]["matrix"]["exclude"]
+    assert _SKIP_MACOS_EXCLUDE in excludes, f"no input-driven macOS exclude: {excludes!r}"
 
-    for name in ("lint", "typecheck"):
+    for name in ("test", "lint", "typecheck"):
         assert "continue-on-error" not in ci["jobs"][name], f"{name} must always block"
 
     release_ci = load_workflow("release.yml")["jobs"]["ci"]
-    assert release_ci.get("with", {}).get(_MACOS_ADVISORY_INPUT) is True
+    assert release_ci.get("with", {}).get(_SKIP_MACOS_INPUT) is True
+
+
+def test_skip_macos_exclude_drops_only_macos_when_input_is_true() -> None:
+    """Simulate GitHub's evaluation of the exclude expression with the input set."""
+    matrix = load_workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    evaluated = {
+        **matrix,
+        "exclude": [
+            {"os": "macos-latest"} if entry == _SKIP_MACOS_EXCLUDE else entry
+            for entry in matrix["exclude"]
+        ],
+    }
+    legs = Counter(combo["os"] for combo in _expand_matrix(evaluated))
+    assert legs == {"windows-latest": 4, "ubuntu-latest": 2}
 
 
 def test_pyproject_requires_python_floor_matches_helper() -> None:

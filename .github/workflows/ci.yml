@@ -7,9 +7,11 @@ on:
   # release.yml calls this workflow as its `ci` job and only builds when every job here passes.
   workflow_call:
     inputs:
-      # release.yml sets this: an unschedulable macOS runner ("job was not acquired by
-      # Runner", 0 steps) must not hold the Windows release; build-macos gates the .app.
-      macos-advisory:
+      # release.yml sets this. GitHub-hosted macOS runners are often unschedulable ("job was
+      # not acquired by Runner", 0 steps); such a leg ends `cancelled`, which continue-on-error
+      # does NOT cover (it only forgives `failure` -- tried in v0.5.4), so it held the Windows
+      # release. Dropping the legs is the only reliable fix; build-macos still gates the .app.
+      skip-macos-tests:
         type: boolean
         default: false
 
@@ -27,9 +29,6 @@ jobs:
     name: ${{ matrix.os }} py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    # `inputs` is empty on push/pull_request, so macOS legs block there; advisory only
-    # when release.yml opts in.
-    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.macos-advisory }}
     strategy:
       # A failure on the floor must not cancel the ceiling — the whole point of the
       # matrix is knowing WHICH interpreters broke.
@@ -47,6 +46,10 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.13" }
           - { os: macos-latest, python-version: "3.12" }
           - { os: macos-latest, python-version: "3.13" }
+          # Drops every macOS leg when release.yml sets skip-macos-tests. `inputs` is empty on
+          # push/pull_request, so the expression yields "" there, matches no leg, and macOS
+          # keeps running (and blocking) on every PR.
+          - os: ${{ inputs.skip-macos-tests && 'macos-latest' || '' }}
     env:
       # Selects the interpreter for every uv command in this job. Takes precedence over
       # .python-version, which stays 3.14 for local dev and the release build. Note that
