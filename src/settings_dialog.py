@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import PyQt6.QtCore
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -392,6 +393,13 @@ def _get_windows_release() -> str:
 # ============================================================================
 
 
+# Icon artist credit. Same wording as README "Credits" and THIRD_PARTY_NOTICES "Artwork": the art
+# is (c) the artist, used with permission, and NOT covered by the GPL.
+ARTIST_NAME = "Sidney Goulet"
+ARTIST_URL = "https://danedear.com"
+ABOUT_ICON_SIZE = 160
+
+
 class SettingsDialog(QDialog):
     """Non-modal settings dialog.  Emits settings_changed with {env_var: new_value} on Apply."""
 
@@ -641,7 +649,36 @@ class SettingsDialog(QDialog):
 
     def _build_about_tab(self) -> QWidget:
         tab = QWidget()
-        form = QFormLayout(tab)
+        outer = QVBoxLayout(tab)
+
+        # App icon + artist credit. A null pixmap (search path "icons:" unregistered, e.g. in
+        # tests) drops only the image; the credit line always shows.
+        pixmap = QPixmap("icons:meadowlark.png")
+        if not pixmap.isNull():
+            icon_label = QLabel(tab)
+            icon_label.setObjectName("aboutIcon")
+            icon_label.setPixmap(
+                pixmap.scaled(
+                    ABOUT_ICON_SIZE,
+                    ABOUT_ICON_SIZE,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            outer.addWidget(icon_label)
+        credit_label = QLabel(
+            f'Icon and artwork by <a href="{ARTIST_URL}">{ARTIST_NAME}</a>'
+            f" &middot; used with permission",
+            tab,
+        )
+        credit_label.setObjectName("aboutArtCredit")
+        credit_label.setOpenExternalLinks(True)
+        credit_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(credit_label)
+
+        form = QFormLayout()
+        outer.addLayout(form)
 
         # Version info
         version_value = QLabel(APP_VERSION)
@@ -680,15 +717,15 @@ class SettingsDialog(QDialog):
         # Separator
         form.addRow("", QLabel())
 
-        # License
-        form.addRow(QLabel("License:"), QLabel("MIT License"))
+        # License (the icon art is excluded: see the credit line above)
+        form.addRow(QLabel("License:"), QLabel("GPL-3.0"))
 
         # Check for updates button
         update_btn = QPushButton("Check for Updates", self)
         update_btn.clicked.connect(self._check_for_updates)
         form.addRow(QLabel("Updates:"), update_btn)
 
-        tab.setLayout(form)
+        outer.addStretch()
         return tab
 
     def _check_for_updates(self) -> None:

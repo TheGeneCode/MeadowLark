@@ -38,3 +38,11 @@ On macOS, the build is Martin Riedl's static arm64 release build (GPL-3.0-or-lat
 `--enable-gpl --enable-version3`). Its source is the upstream tag named in the bundled
 `licenses/binary/ffmpeg-*` folder, plus the build script at
 <https://git.martin-riedl.de/ffmpeg/build-script>.
+
+## Artwork
+
+The MeadowLark icon and artwork are © Sidney Goulet (<https://danedear.com>), used with permission.
+All rights reserved. The artwork is **not** licensed under the GPL-3.0 and may not be reused or
+modified outside MeadowLark without the artist's permission. This covers
+`resources/icons/meadowlark.png`, `resources/icons/meadowlark.ico`, `resources/icons/downFrog.png`,
+and the images derived from them (`docs/social-preview.png`, the app icon in the installer).

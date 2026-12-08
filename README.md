@@ -41,6 +41,8 @@ A simple desktop app for downloading videos, playlists, and podcasts from YouTub
 - [Developer Setup](#developer-setup)
   - [Linux and macOS (experimental, from source)](#linux-and-macos-experimental-from-source)
 - [Environment Variable Reference](#environment-variable-reference)
+- [Credits](#credits)
+- [License](#license)
 
 ---
 
@@ -511,6 +513,12 @@ Advanced users can override defaults by editing the `.env` file in `AppData\Roam
 | `VID_DL_YTDLP_VERBOSE` | `false` | Capture yt-dlp's verbose output for diagnosing 403s. Contains PO tokens and signed URLs — leave off unless debugging. |
 | `VID_DL_YTDLP_DEBUG_LOG` | `resources/ytdlp_debug.log` | Where that capture is written (rotating, 5 MB × 2 backups) |
 
+## Credits
+
+The MeadowLark icon and artwork are by **[Sidney Goulet](https://danedear.com)**. Want art for your own project? See more of her work at [danedear.com](https://danedear.com).
+
 ## License
 
-MeadowLark is released under the GPL-3.0 license (see [LICENSE](LICENSE)). Bundled third-party components and their licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MeadowLark's code is released under the GPL-3.0 license (see [LICENSE](LICENSE)). Bundled third-party components and their licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The icon artwork (`resources/icons/meadowlark.png`, `meadowlark.ico`, `downFrog.png`, and the images derived from them in `docs/`) is © Sidney Goulet, used with permission. It is **not** covered by the GPL. If you fork or redistribute MeadowLark under your own name, replace the icons.
