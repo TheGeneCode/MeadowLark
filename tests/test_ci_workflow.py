@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 from packaging.markers import Marker
 
-from tests._workflows import load_workflow
+from tests._workflows import load_workflow, triggers
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -278,6 +278,37 @@ def test_release_build_waits_on_the_whole_ci_workflow() -> None:
     needs = jobs["build"]["needs"]
     needs = [needs] if isinstance(needs, str) else needs
     assert "ci" in needs, f"release build no longer waits on ci: needs={needs!r}"
+
+
+_MACOS_ADVISORY_INPUT = "macos-advisory"
+
+
+def test_release_ci_gate_treats_macos_test_legs_as_advisory() -> None:
+    """
+    An unschedulable macOS runner must not block the Windows release.
+
+    GitHub-hosted macOS arm64 capacity runs out often enough that a leg can fail with
+    "job was not acquired by Runner" without running a single step (v0.5.2, 2026-12-07).
+    Because `build: needs: ci` waits on every called job, that one leg held the shipped
+    platform's release, even though release.yml treats macOS as experimental (its own
+    `build-macos` smoke tests gate the .app). release.yml opts in through a `workflow_call`
+    input, so push/PR CI keeps macOS legs blocking (`inputs` is empty there).
+    """
+    ci = load_workflow("ci.yml")
+    call = triggers(ci)["workflow_call"]
+    assert call["inputs"][_MACOS_ADVISORY_INPUT]["type"] == "boolean"
+    assert call["inputs"][_MACOS_ADVISORY_INPUT]["default"] is False
+
+    continue_on_error = ci["jobs"]["test"].get("continue-on-error")
+    assert continue_on_error == (
+        f"${{{{ matrix.os == 'macos-latest' && inputs.{_MACOS_ADVISORY_INPUT} }}}}"
+    ), f"test job continue-on-error is {continue_on_error!r}; advisory must be macOS-only"
+
+    for name in ("lint", "typecheck"):
+        assert "continue-on-error" not in ci["jobs"][name], f"{name} must always block"
+
+    release_ci = load_workflow("release.yml")["jobs"]["ci"]
+    assert release_ci.get("with", {}).get(_MACOS_ADVISORY_INPUT) is True
 
 
 def test_pyproject_requires_python_floor_matches_helper() -> None:

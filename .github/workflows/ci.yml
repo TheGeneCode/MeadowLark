@@ -6,6 +6,12 @@ on:
   pull_request:
   # release.yml calls this workflow as its `ci` job and only builds when every job here passes.
   workflow_call:
+    inputs:
+      # release.yml sets this: an unschedulable macOS runner ("job was not acquired by
+      # Runner", 0 steps) must not hold the Windows release; build-macos gates the .app.
+      macos-advisory:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,6 +27,9 @@ jobs:
     name: ${{ matrix.os }} py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # `inputs` is empty on push/pull_request, so macOS legs block there; advisory only
+    # when release.yml opts in.
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.macos-advisory }}
     strategy:
       # A failure on the floor must not cancel the ceiling — the whole point of the
       # matrix is knowing WHICH interpreters broke.

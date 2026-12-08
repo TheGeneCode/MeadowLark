@@ -12,9 +12,13 @@ permissions:
   contents: read
 
 jobs:
-  # Same test/lint/typecheck jobs as every push. A red suite never reaches the build.
+  # Same test/lint/typecheck jobs as every push. A red suite never reaches the build, except
+  # the macOS test legs: macOS is experimental, so their failure (often no runner at all)
+  # must not hold the Windows release.
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      macos-advisory: true
 
   build:
     needs: ci
