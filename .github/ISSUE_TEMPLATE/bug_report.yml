@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for taking the time to report a bug. Please search existing issues first.
 
-        Downloads failing with HTTP 403? Read [the PO-token section](https://github.com/TheGeneCode/MeadowLark#youtube-1080p-downloads--the-po-token-provider) first.
+        Downloads failing with HTTP 403? Read [the PO-token section](https://github.com/TheGeneCode/MeadowLark/blob/main/docs/DEVELOPING.md#youtube-1080p-downloads--the-po-token-provider) first.
   - type: input
     id: version
     attributes:

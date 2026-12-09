@@ -4,7 +4,7 @@ Thanks for considering a contribution.
 
 ## Development Setup
 
-See [Developer Setup](README.md#developer-setup) in the README for cloning, installing dependencies, and running from source.
+See [Developer Setup](docs/DEVELOPING.md#developer-setup) for cloning, installing dependencies, and running from source.
 
 ## Coding Standards
 
