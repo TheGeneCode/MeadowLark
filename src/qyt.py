@@ -533,8 +533,13 @@ class QYTQueue(QThread):
             capture_extraction_errors = bool(options.get("ignoreerrors")) and (
                 base_logger is not None
             )
+            # The same gate covers title capture: only record_log_error, which runs only under
+            # ignoreerrors, consumes the titles that wrap_match_filter remembers.
+            had_match_filter = "match_filter" in options
+            base_match_filter = options.get("match_filter")
             if capture_extraction_errors:
                 options["logger"] = ErrorCapturingLogger(base_logger, failure_hook.record_log_error)
+                options["match_filter"] = failure_hook.wrap_match_filter(base_match_filter)
 
             # Delegate download to executor
             try:
@@ -542,6 +547,10 @@ class QYTQueue(QThread):
             finally:
                 if capture_extraction_errors:
                     options["logger"] = base_logger
+                    if had_match_filter:
+                        options["match_filter"] = base_match_filter
+                    else:
+                        options.pop("match_filter", None)
 
             if not success:
                 # Log the error if download failed

@@ -22,11 +22,13 @@ from PyQt6.QtWidgets import (
 )
 
 from .failed_downloads import record_video_id
+from .failure_reason import classify_failure
 from .logging_utils import log_exception
 from .url_utils import web_url
 from .ydl_options import get_source_options
 
-_COLUMNS = ("Failed At", "Site", "Type", "Title")
+_COLUMNS = ("Failed At", "Site", "Type", "Reason", "Title")
+_TITLE_COL = _COLUMNS.index("Title")
 _RECORD_ROLE = Qt.ItemDataRole.UserRole + 1
 _UNKNOWN_SOURCE_TOOLTIP = "Unknown source type — cannot rebuild download options"
 _NOT_YOUTUBE_TOOLTIP = "Only available for YouTube videos with a resolvable video ID"
@@ -141,10 +143,14 @@ class FailedDownloadsDialog(QDialog):
         self._delete_shortcut.activated.connect(self._delete_selected)
 
         header = table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        for col in range(len(_COLUMNS)):
+            mode = (
+                QHeaderView.ResizeMode.Stretch
+                if col == _TITLE_COL
+                else QHeaderView.ResizeMode.ResizeToContents
+            )
+            if header is not None:
+                header.setSectionResizeMode(col, mode)
 
         return table
 
@@ -191,6 +197,7 @@ class FailedDownloadsDialog(QDialog):
                 record.get("failed_at", ""),
                 record.get("site", ""),
                 record.get("source", ""),
+                classify_failure(record.get("error", "")),
                 record.get("title", ""),
             )
             error = record.get("error", "")

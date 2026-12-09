@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +10,7 @@ from genekit.atomic_write import atomic_write_text
 from yt_dlp.extractor.youtube import YoutubePlaylistIE
 
 from .logging_utils import get_local_timestamp, log_exception
-from .playlist_entry import YOUTUBE_PLAYLIST_URL, playlist_id_of
+from .playlist_entry import YOUTUBE_PLAYLIST_URL, MatchFilter, playlist_id_of
 from .url_utils import extract_video_id
 
 FailedRecord = dict  # keys: key, urls, source, site, title, failed_at, error[, playlist_id]
@@ -30,6 +30,7 @@ _ENTRY_ERROR_RE = re.compile(
 )
 _YOUTUBE_WATCH_URL = "https://www.youtube.com/watch?v={}"
 _UNKNOWN_TITLE = "(unknown title)"
+_UNTITLED_PREFIX = "[Title unavailable]"
 
 
 def _untitled(ident: str | None) -> str:
@@ -40,7 +41,17 @@ def _untitled(ident: str | None) -> str:
     look -- the watch page, the playlist listing (flat entries carry no title), and
     oEmbed (403) -- so the id is shown marked as such rather than posing as a title.
     """
-    return f"[Title unavailable] {ident}" if ident else _UNKNOWN_TITLE
+    return f"{_UNTITLED_PREFIX} {ident}" if ident else _UNKNOWN_TITLE
+
+
+def is_placeholder_title(title: object, record: FailedRecord) -> bool:
+    """Say whether *title* carries no real title: missing, an untitled marker, or the URL/key."""
+    if not isinstance(title, str) or not title.strip():
+        return True
+    if title.startswith(_UNTITLED_PREFIX) or title in {_UNKNOWN_TITLE, "(unknown)"}:
+        return True
+    urls = record.get("urls")
+    return title == record.get("key") or (isinstance(urls, list) and title in urls)
 
 
 def _entry_url(ie: str, vid: str) -> str:
@@ -83,8 +94,22 @@ def save_failed_downloads(path: Path, records: list[FailedRecord]) -> None:
 
 
 def add_failed_download(path: Path, record: FailedRecord) -> list[FailedRecord]:
-    """Add a record newest-first, replacing any existing record with the same key."""
-    records = [r for r in load_failed_downloads(path) if r.get("key") != record.get("key")]
+    """
+    Add a record newest-first, replacing any existing record with the same key.
+
+    A re-failure (e.g. Retry of a members-only video) is filed through the run-level path,
+    whose title falls back to the URL; a real title captured on an earlier failure of the
+    same key is kept rather than overwritten by that placeholder.
+    """
+    existing = load_failed_downloads(path)
+    previous = next((r for r in existing if r.get("key") == record.get("key")), None)
+    if (
+        previous is not None
+        and is_placeholder_title(record.get("title"), record)
+        and not is_placeholder_title(previous.get("title"), previous)
+    ):
+        record = {**record, "title": previous["title"]}
+    records = [r for r in existing if r.get("key") != record.get("key")]
     records.insert(0, record)
     save_failed_downloads(path, records)
     return records
@@ -206,9 +231,51 @@ class FailureHook:
         self.on_failure = on_failure
         self._buffered: dict[str, FailedRecord] = {}
         self._current_playlist_id: str | None = None
+        # Per-run id -> title seen in flat playlist entries; never persisted.
+        self._titles: dict[str, str] = {}
 
     def _vid_id(self, info: dict) -> str:
         return progress_item_key(info)
+
+    def wrap_match_filter(self, inner: MatchFilter | None) -> MatchFilter:
+        """
+        Return a match_filter that remembers each entry's title, then defers to *inner*.
+
+        yt-dlp hands every flat playlist entry to match_filter (incomplete=True) *before*
+        extracting it. For members-only videos that flat entry is the only place the title
+        is visible to us: the extraction that follows fails, and its ERROR line names only
+        the id. Private/removed entries carry title=None there, so they stay untitled.
+        Capture must never raise; *inner*'s return value and exceptions (notably
+        DownloadCancelled) pass through untouched. A None *inner* means "download",
+        as yt-dlp treats a missing filter.
+        """
+
+        def _mf(info: Mapping[str, Any], incomplete: bool = False) -> str | None:
+            self._remember_title(info)
+            return inner(info, incomplete=incomplete) if inner is not None else None
+
+        return _mf
+
+    def _remember_title(self, info: object) -> None:
+        """Cache *info*'s title under its id; silently ignores anything malformed."""
+        # yt-dlp passes a ChainMap, not a dict, so guard on Mapping. A hostile
+        # mapping whose .get raises must still never reach yt-dlp.
+        if not isinstance(info, Mapping):
+            return
+        try:
+            vid = info.get("id")
+            title = info.get("title")
+        except Exception as exc:  # capture must never break the filter
+            log_exception(exc, "FailureHook: could not read a playlist entry's title")
+            return
+        if isinstance(vid, str) and vid and isinstance(title, str) and title.strip():
+            self._titles[vid] = title.strip()
+
+    def _title_for(self, vid: object) -> str:
+        """Return *vid*'s title captured from its playlist entry, else the untitled marker."""
+        if isinstance(vid, str) and vid in self._titles:
+            return self._titles[vid]
+        return _untitled(vid if isinstance(vid, str) else None)
 
     def set_current_url(self, url: object) -> None:
         """
@@ -231,7 +298,7 @@ class FailureHook:
                 self._buffered[vid] = make_failed_record(
                     urls=[info.get("webpage_url") or info.get("url") or vid],
                     meta=self.meta,
-                    title=info.get("title") or _untitled(info.get("id")),
+                    title=info.get("title") or self._title_for(info.get("id")),
                     error=str(
                         d.get("error") or d.get("fragment_error") or "download error",
                     ),
@@ -266,12 +333,13 @@ class FailureHook:
         vid = match.group("vid")
         if vid in self._buffered:
             return
-        # No title is re-fetched here: this line means extraction of the same URL
-        # just failed, and re-extracting it fails the same way.
+        # The title comes from the flat playlist entry wrap_match_filter captured
+        # before this extraction, when one was seen (members-only videos). Nothing
+        # is re-fetched: extraction of the same URL just failed, and would again.
         self._buffered[vid] = make_failed_record(
             urls=[_entry_url(match.group("ie"), vid)],
             meta=self.meta,
-            title=_untitled(vid),
+            title=self._title_for(vid),
             error=match.group("reason").strip(),
             playlist_id=self._current_playlist_id,
         )

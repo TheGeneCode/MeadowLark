@@ -14,6 +14,7 @@ from src.failed_downloads import (
     ErrorCapturingLogger,
     FailureHook,
     add_failed_download,
+    is_placeholder_title,
     keys_resolved_by_download,
     load_failed_downloads,
     make_failed_record,
@@ -1008,3 +1009,167 @@ def test_qytqueue_download_installs_url_listener(monkeypatch: pytest.MonkeyPatch
 
     assert len(captured) == 1
     assert captured[0]["playlist_id"] == _PL
+
+
+# --- Title capture from flat playlist entries (wrap_match_filter) ---
+
+_MEMBERS_LINE = (
+    "ERROR: [youtube] vid1: This video is available to this channel's members "
+    "on level: Headphones On. Join this channel"
+)
+
+
+def _file_error(hook: FailureHook, captured: list[dict], line: str = _MEMBERS_LINE) -> dict:
+    hook.record_log_error(line)
+    hook.flush()
+    return captured[-1]
+
+
+def test_wrap_match_filter_captures_title_for_log_error() -> None:
+    from collections import ChainMap
+
+    hook, captured = _hook_with_capture()
+    mf = hook.wrap_match_filter(None)
+    assert mf(ChainMap({"id": "vid1", "title": "Part 38"}), incomplete=True) is None
+    assert _file_error(hook, captured)["title"] == "Part 38"
+
+
+def test_wrap_match_filter_none_title_stays_untitled() -> None:
+    hook, captured = _hook_with_capture()
+    hook.wrap_match_filter(None)({"id": "vid1", "title": None}, incomplete=True)
+    assert _file_error(hook, captured)["title"] == "[Title unavailable] vid1"
+
+
+def test_wrap_match_filter_delegates_and_propagates() -> None:
+    from yt_dlp.utils import DownloadCancelled
+
+    hook, _ = _hook_with_capture()
+    inner = MagicMock(return_value="skip")
+    info = {"id": "v", "title": "t"}
+    assert hook.wrap_match_filter(inner)(info, incomplete=True) == "skip"
+    inner.assert_called_once_with(info, incomplete=True)
+
+    boom = MagicMock(side_effect=DownloadCancelled("x"))
+    with pytest.raises(DownloadCancelled):
+        hook.wrap_match_filter(boom)(info, incomplete=True)
+
+
+def test_wrap_match_filter_tolerates_junk_info() -> None:
+    hook, captured = _hook_with_capture()
+    mf = hook.wrap_match_filter(None)
+    mf(None)  # type: ignore[arg-type]
+    mf({"id": 5, "title": "t"})
+    mf({"id": "v", "title": ["x"]})
+    mf({"_type": "playlist", "title": "My PL"})
+    line = "ERROR: [youtube] vvvvvvvvvvv: Video unavailable. This video is private"
+    assert _file_error(hook, captured, line)["title"] == "[Title unavailable] vvvvvvvvvvv"
+
+
+def test_progress_error_uses_captured_title() -> None:
+    hook, captured = _hook_with_capture()
+    hook.wrap_match_filter(None)({"id": "vid1", "title": "Part 38"}, incomplete=True)
+    hook({"status": "error", "info_dict": {"id": "vid1"}})
+    hook.flush()
+    assert captured[0]["title"] == "Part 38"
+
+
+def _run_download_capturing_filter(options: dict) -> list:
+    queue_obj = QYTQueue(Queue())
+    seen: list = []
+
+    def _execute(_u: list, opts: dict) -> tuple[bool, str]:
+        seen.append(opts.get("match_filter", "ABSENT"))
+        return True, ""
+
+    queue_obj.executor.execute = _execute  # type: ignore[method-assign]
+    queue_obj.download(["u"], options)
+    return seen
+
+
+def test_qytqueue_download_installs_and_restores_match_filter() -> None:
+    sentinel = object()
+    options = {
+        "qmeta": _META,
+        "ignoreerrors": True,
+        "logger": MagicMock(),
+        "match_filter": sentinel,
+    }
+    seen = _run_download_capturing_filter(options)
+    assert seen[0] is not sentinel
+    assert callable(seen[0])
+    assert options["match_filter"] is sentinel
+
+
+def test_qytqueue_download_removes_match_filter_when_originally_absent() -> None:
+    options = {"qmeta": _META, "ignoreerrors": True, "logger": MagicMock()}
+    seen = _run_download_capturing_filter(options)
+    assert callable(seen[0])
+    assert "match_filter" not in options
+
+
+def test_qytqueue_download_leaves_match_filter_without_ignoreerrors() -> None:
+    sentinel = object()
+    options = {"qmeta": _META, "logger": MagicMock(), "match_filter": sentinel}
+    assert _run_download_capturing_filter(options) == [sentinel]
+
+
+# --- Re-filing keeps a known title ---
+
+
+def _rec(title: str, **kw: object) -> dict:
+    return {
+        "key": "K",
+        "urls": ["https://y/K"],
+        "title": title,
+        "error": "e",
+        "failed_at": "t",
+        **kw,
+    }
+
+
+def test_add_keeps_real_title_over_placeholder(store: Path) -> None:
+    add_failed_download(store, _rec("Part 38"))
+    new = _rec("https://y/K", error="new", failed_at="t2")
+    result = add_failed_download(store, new)
+    assert result[0]["title"] == "Part 38"
+    assert result[0]["error"] == "new"
+    assert new["title"] == "https://y/K"
+
+
+def test_add_real_title_replaces_placeholder(store: Path) -> None:
+    add_failed_download(store, _rec("[Title unavailable] vid1"))
+    assert add_failed_download(store, _rec("Part 38"))[0]["title"] == "Part 38"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        (None, True),
+        (5, True),
+        ("", True),
+        ("   ", True),
+        ("[Title unavailable] vid1", True),
+        ("(unknown title)", True),
+        ("(unknown)", True),
+        ("K", True),
+        ("https://y/K", True),
+        ("Part 38", False),
+        ("Part 38 [Title unavailable]", False),
+    ],
+)
+def test_is_placeholder_title_boundaries(title: object, expected: bool) -> None:
+    assert is_placeholder_title(title, _rec("x")) is expected
+
+
+def test_is_placeholder_title_tolerates_non_list_urls() -> None:
+    assert is_placeholder_title("Part 38", {"key": "K", "urls": "Part 38"}) is False
+
+
+def test_add_keeps_new_real_title_over_older_real_title(store: Path) -> None:
+    add_failed_download(store, _rec("Old"))
+    assert add_failed_download(store, _rec("New"))[0]["title"] == "New"
+
+
+def test_add_placeholder_over_placeholder_keeps_new(store: Path) -> None:
+    add_failed_download(store, _rec("[Title unavailable] vid1"))
+    assert add_failed_download(store, _rec("https://y/K"))[0]["title"] == "https://y/K"

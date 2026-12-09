@@ -11,10 +11,10 @@ from unittest.mock import patch
 import pytest
 from PyQt6.QtCore import QItemSelectionModel, QPoint, Qt
 from PyQt6.QtGui import QKeySequence
-from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QTableWidgetItem
 
 from src.failed_downloads import record_video_id
-from src.failed_downloads_dialog import FailedDownloadsDialog
+from src.failed_downloads_dialog import _TITLE_COL, FailedDownloadsDialog
 
 _app = QApplication.instance() or QApplication([])
 _QUESTION = "src.failed_downloads_dialog.QMessageBox.question"
@@ -41,6 +41,12 @@ def _record(
     }
 
 
+def _cell(dialog: FailedDownloadsDialog, row: int, col: int) -> QTableWidgetItem:
+    item = dialog._table.item(row, col)
+    assert item is not None
+    return item
+
+
 def _select_rows(dialog: FailedDownloadsDialog, *rows: int) -> None:
     """Select multiple rows at once (selectRow() replaces the selection each call)."""
     model = dialog._table.model()
@@ -56,7 +62,7 @@ def test_rows_match_records() -> None:
 
     assert dialog._table.rowCount() == 2
     assert dialog._table.item(0, 1).text() == record_a["site"]
-    assert dialog._table.item(0, 3).text() == record_a["title"]
+    assert _cell(dialog, 0, _TITLE_COL).text() == record_a["title"]
 
 
 def test_error_shown_as_tooltip() -> None:
@@ -481,7 +487,7 @@ def test_non_string_title_rendered_via_str() -> None:
     record = _record(title=12345)  # type: ignore[arg-type]
     dialog = FailedDownloadsDialog([record])
 
-    assert dialog._table.item(0, 3).text() == "12345"
+    assert _cell(dialog, 0, _TITLE_COL).text() == "12345"
 
 
 def test_unicode_and_long_title_rendered_and_tooltip_preserved() -> None:
@@ -490,8 +496,8 @@ def test_unicode_and_long_title_rendered_and_tooltip_preserved() -> None:
     record = _record(title=long_title, error=error)
     dialog = FailedDownloadsDialog([record])
 
-    assert dialog._table.item(0, 3).text() == long_title
-    assert dialog._table.item(0, 3).toolTip() == error
+    assert _cell(dialog, 0, _TITLE_COL).text() == long_title
+    assert _cell(dialog, 0, _TITLE_COL).toolTip() == error
 
 
 # --- Context menu: separate wiring path from the button row (_show_context_menu
@@ -707,3 +713,19 @@ def test_multi_row_actions_emit_nothing_unless_reply_is_yes(
 
     assert deleted == []
     assert marked == []
+
+
+def test_reason_column_shows_classified_label_with_error_tooltip() -> None:
+    error = "Video unavailable. This video is private"
+    dialog = FailedDownloadsDialog([_record(error=error)])
+
+    assert _cell(dialog, 0, 3).text() == "Private"
+    assert _cell(dialog, 0, 3).toolTip() == error
+
+
+def test_reason_column_blank_for_missing_error() -> None:
+    record = _record()
+    del record["error"]
+    dialog = FailedDownloadsDialog([record])
+
+    assert _cell(dialog, 0, 3).text() == ""
