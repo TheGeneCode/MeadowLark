@@ -1,11 +1,14 @@
 """Unit tests for src.ydl_options builders."""
 
+from unittest.mock import MagicMock
+
 import pytest
 
-from src.dict_utils import DEFAULT_POSTPROCESSORS
+from src.dict_utils import DEFAULT_POSTPROCESSORS, merge_dicts_recursive
 from src.resolutions import RESOLUTION_PRESETS
 from src.ydl_options import (
     JS_RUNTIMES_CONFIG,
+    build_base_ydl_opts,
     build_shared_extraction_opts,
     get_output_template,
     get_postprocessors,
@@ -125,11 +128,53 @@ def test_get_postprocessors_720playlists_has_remuxer() -> None:
     assert "FFmpegVideoRemuxer" in keys
 
 
-def test_get_postprocessors_unknown_source_falls_back_to_default() -> None:
-    postprocs = get_postprocessors("garbage")
-    default_keys = {pp["key"] for pp in DEFAULT_POSTPROCESSORS}
-    result_keys = {pp["key"] for pp in postprocs}
-    assert default_keys.issubset(result_keys)
+def test_get_postprocessors_unknown_source_adds_only_the_remuxer() -> None:
+    """Source lists hold only what a source adds; SponsorBlock comes from the base opts."""
+    keys = [pp["key"] for pp in get_postprocessors("garbage")]
+    assert keys == ["FFmpegVideoRemuxer"]
+
+
+# ---------------------------------------------------------------------------
+# Effective postprocessor pipeline (base opts merged with source opts)
+# ---------------------------------------------------------------------------
+
+
+def _effective_postprocessor_keys(source: str) -> list[str]:
+    """Compose options the way MyWindow.append_properties does and list the pp keys."""
+    opts = merge_dicts_recursive(
+        build_base_ydl_opts(MagicMock(), MagicMock()), get_source_options(source)
+    )
+    return [pp["key"] for pp in opts["postprocessors"]]
+
+
+_ALL_SOURCES = [
+    "audio",
+    "audio_playlists",
+    "720",
+    "1080",
+    "garbage",
+    *(f"{preset.height}playlists" for preset in RESOLUTION_PRESETS),
+]
+
+
+@pytest.mark.parametrize("source", _ALL_SOURCES)
+def test_effective_pipeline_runs_each_postprocessor_once(source: str) -> None:
+    """
+    Every postprocessor runs once per download.
+
+    merge_dicts_recursive concatenates lists, so a source list repeating the
+    base defaults made SponsorBlock + ModifyChapters run (and log) twice.
+    """
+    keys = _effective_postprocessor_keys(source)
+    assert len(keys) == len(set(keys)), keys
+    assert {pp["key"] for pp in DEFAULT_POSTPROCESSORS}.issubset(keys)
+
+
+@pytest.mark.parametrize("source", ["720", "garbage", "1080playlists"])
+def test_effective_pipeline_cuts_sponsors_before_remuxing(source: str) -> None:
+    keys = _effective_postprocessor_keys(source)
+    assert keys[-1] == "FFmpegVideoRemuxer"
+    assert keys.index("ModifyChapters") < keys.index("FFmpegVideoRemuxer")
 
 
 # ---------------------------------------------------------------------------

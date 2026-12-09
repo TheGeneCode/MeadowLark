@@ -693,13 +693,11 @@ class TestPreferedformatTypo:
 
 class TestPostprocessorOrdering:
     """
-    Guard postprocessor ordering: SponsorBlock before FFmpegVideoRemuxer.
+    Guard the source-specific postprocessor lists.
 
-    For numeric/unknown sources the postprocessors list is:
-        [SponsorBlock, ModifyChapters, FFmpegVideoRemuxer]
-    Remuxer must come after SponsorBlock so that segments are skipped before
-    the container is re-wrapped.  If the order is wrong, chapter timestamps
-    could be incorrect in the output file.
+    Source lists hold only what a source adds; SponsorBlock/ModifyChapters come
+    from build_base_ydl_opts and are merged in front. The effective pipeline
+    (once each, sponsors cut before remuxing) is covered in test_ydl_options.py.
     """
 
     @pytest.mark.parametrize("source", ["480", "720", "1080", "garbage"])
@@ -714,35 +712,11 @@ class TestPostprocessorOrdering:
             f"for source={source!r}"
         )
 
-    @pytest.mark.parametrize("source", ["480", "720", "1080", "garbage"])
-    def test_sponsorblock_precedes_remuxer_for_numeric_and_unknown(self, source: str) -> None:
-        """SponsorBlock must appear before FFmpegVideoRemuxer in the list."""
-        with _patch_formats("mp4", "m4a"):
-            opts = get_source_options(source)
-        pps = opts.get("postprocessors", [])
-        keys = [pp.get("key") for pp in pps]
-        assert "SponsorBlock" in keys, f"SponsorBlock missing for source={source!r}"
-        sb_idx = keys.index("SponsorBlock")
-        remuxer_idx = next((i for i, k in enumerate(keys) if k == "FFmpegVideoRemuxer"), None)
-        assert remuxer_idx is not None
-        assert sb_idx < remuxer_idx, (
-            f"SponsorBlock index {sb_idx} >= remuxer index {remuxer_idx} for source={source!r}"
-        )
-
-    @pytest.mark.parametrize("source", ["720playlists", "1080playlists"])
-    def test_named_playlist_sources_have_no_sponsorblock(self, source: str) -> None:
-        """Named playlist sources intentionally omit SponsorBlock (overrides default list)."""
-        with _patch_formats("mp4", "m4a"):
-            opts = get_source_options(source)
-        pps = opts.get("postprocessors", [])
-        keys = [pp.get("key") for pp in pps]
-        assert "SponsorBlock" not in keys, (
-            f"SponsorBlock unexpectedly present in {source!r} postprocessors: {keys!r}"
-        )
-
-    @pytest.mark.parametrize("source", ["720playlists", "1080playlists"])
-    def test_named_playlist_sources_have_exactly_one_postprocessor(self, source: str) -> None:
-        """Named playlist sources must have exactly one postprocessor: the remuxer."""
+    @pytest.mark.parametrize(
+        "source", ["480", "720", "1080", "garbage", "720playlists", "1080playlists"]
+    )
+    def test_video_sources_add_exactly_one_postprocessor(self, source: str) -> None:
+        """Video sources add only the remuxer; the base supplies SponsorBlock."""
         with _patch_formats("mp4", "m4a"):
             opts = get_source_options(source)
         pps = opts.get("postprocessors", [])
@@ -810,16 +784,12 @@ class TestHelperFunctions:
             pps = get_postprocessors("720playlists")
         assert any(pp.get("key") == "FFmpegVideoRemuxer" for pp in pps)
 
-    def test_get_postprocessors_unknown_source_returns_default_plus_remuxer(
-        self,
-    ) -> None:
+    def test_get_postprocessors_unknown_source_returns_remuxer(self) -> None:
         from src.ydl_options import get_postprocessors
 
         with _patch_formats("mp4", "m4a"):
             pps = get_postprocessors("garbage")
-        keys = [pp.get("key") for pp in pps]
-        assert "SponsorBlock" in keys
-        assert "FFmpegVideoRemuxer" in keys
+        assert [pp.get("key") for pp in pps] == ["FFmpegVideoRemuxer"]
 
     def test_get_output_template_returns_non_empty_string(self) -> None:
         from src.ydl_options import get_output_template

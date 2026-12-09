@@ -189,6 +189,11 @@ def get_source_options(source: str) -> dict[str, Any]:
     """
     Return yt-dlp properties for a given source type.
 
+    ``postprocessors`` lists only what the source adds: callers merge these
+    options over ``build_base_ydl_opts`` with ``merge_dicts_recursive``, which
+    concatenates lists after the base's ``DEFAULT_POSTPROCESSORS``. Repeating a
+    default here runs that postprocessor twice.
+
     Args:
         source: The download source identifier.
 
@@ -255,10 +260,7 @@ def get_source_options(source: str) -> dict[str, Any]:
         "format": format_string,
         "merge_output_format": vfmt,
         "outtmpl": (video_dir / "%(title)s.%(ext)s").as_posix(),
-        "postprocessors": [
-            *DEFAULT_POSTPROCESSORS,
-            {"key": "FFmpegVideoRemuxer", "preferedformat": vfmt},
-        ],
+        "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": vfmt}],
     }
 
 
@@ -277,7 +279,7 @@ def get_output_template(source: str) -> str:
 
 def get_postprocessors(source: str) -> list[dict[str, Any]]:
     """
-    Return the postprocessors list for the source.
+    Return the postprocessors the source adds on top of ``DEFAULT_POSTPROCESSORS``.
 
     Args:
         source: The source identifier.
@@ -285,4 +287,4 @@ def get_postprocessors(source: str) -> list[dict[str, Any]]:
     Returns:
         A list of yt-dlp postprocessor dictionaries.
     """
-    return get_source_options(source).get("postprocessors", list(DEFAULT_POSTPROCESSORS))
+    return get_source_options(source).get("postprocessors", [])
