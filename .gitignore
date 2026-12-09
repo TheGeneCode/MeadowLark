@@ -62,6 +62,9 @@ docs/*
 !docs/screenshot.png
 # Re-include the generated GitHub social preview card.
 !docs/social-preview.png
+# Re-include the developer guide -- README, CONTRIBUTING and the bug-report template link to it.
+# test_repo_hygiene.py fails if a tracked doc links to a file this rule leaves out.
+!docs/DEVELOPING.md
 vendor/bgutil-pot-provider/server/node_modules/
 # Re-include the vendored lockfile that the global "*.lock" rule would exclude;
 # `deno install --frozen` in scripts/setup_pot_provider.py needs it on a fresh checkout.

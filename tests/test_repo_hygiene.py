@@ -20,6 +20,16 @@ _TEST_SCRIPT_LOAD = re.compile(r"/ \"scripts\" / \"([\w.-]+)\"|import_script\(\"
 # Local-only on purpose; its test skips when the file is absent.
 _LOCAL_ONLY_SCRIPTS = frozenset({"release.ps1"})
 
+# docs/ is gitignored wholesale too: README's Developer Setup moved to docs/DEVELOPING.md
+# without a `!` re-include, so README, CONTRIBUTING and the issue template linked to a
+# file that never reached GitHub. Relative links resolve against the linking doc's dir;
+# absolute blob/main URLs (issue templates can't use relative links) against the root.
+_RELATIVE_DOC_LINK = re.compile(r"\]\((?!https?:|mailto:|#)([^)\s#]+)")
+_REPO_BLOB_LINK = re.compile(r"github\.com/TheGeneCode/MeadowLark/blob/main/([^)\s#\"']+)")
+_LINKING_DOC_PATHSPECS = ("*.md", ".github/*")
+# Upstream's own README, vendored verbatim; its links point into upstream's repo layout.
+_VENDORED_DOC_PREFIX = "vendor/"
+
 
 def _scripts_needed_on_clean_checkout() -> list[str]:
     names: set[str] = set()
@@ -42,8 +52,8 @@ def _git(*args: str, check: bool) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _tracked(pathspec: str) -> str:
-    return _git("ls-files", "--", pathspec, check=True).stdout
+def _tracked(*pathspecs: str) -> str:
+    return _git("ls-files", "--", *pathspecs, check=True).stdout
 
 
 def _is_ignored(path: str) -> bool:
@@ -86,6 +96,38 @@ def test_scripts_used_by_ci_are_not_gitignored(name: str) -> None:
     assert not _is_ignored(path), (
         f"{path} is loaded by a test or workflow but matched by .gitignore's scripts/* -- "
         f"add `!{path}` there or CI's clean checkout won't have it."
+    )
+
+
+def _doc_link_targets() -> list[tuple[str, str]]:
+    """(linking doc, repo-relative target) for every in-repo link in a tracked doc."""
+    docs = _tracked(*_LINKING_DOC_PATHSPECS).splitlines()
+    pairs: set[tuple[str, str]] = set()
+    for doc in docs:
+        if doc.startswith(_VENDORED_DOC_PREFIX):
+            continue
+        text = (_REPO_ROOT / doc).read_text(encoding="utf-8")
+        doc_dir = (_REPO_ROOT / doc).parent
+        for target in _RELATIVE_DOC_LINK.findall(text):
+            resolved = (doc_dir / target).resolve().relative_to(_REPO_ROOT)
+            pairs.add((doc, resolved.as_posix()))
+        pairs.update((doc, target) for target in _REPO_BLOB_LINK.findall(text))
+    return sorted(pairs)
+
+
+def test_doc_link_scan_finds_known_links() -> None:
+    # Guards the scan below against going vacuous if a regex stops matching.
+    targets = set(_doc_link_targets())
+    assert ("README.md", "docs/DEVELOPING.md") in targets
+    assert (".github/ISSUE_TEMPLATE/bug_report.yml", "docs/DEVELOPING.md") in targets
+
+
+@pytest.mark.parametrize(("doc", "target"), _doc_link_targets())
+def test_doc_links_point_at_committable_files(doc: str, target: str) -> None:
+    assert (_REPO_ROOT / target).exists(), f"{doc} links to {target}, which does not exist"
+    assert not _is_ignored(target), (
+        f"{doc} links to {target}, but .gitignore excludes it -- add a `!{target}` "
+        "re-include or the link 404s on GitHub."
     )
 
 

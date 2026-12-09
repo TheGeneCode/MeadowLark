@@ -517,11 +517,11 @@ def test_meadowlark_pyw_docstring_floor_matches_pyproject() -> None:
     assert match.group(1) == _requires_python_floor()
 
 
-def test_readme_prerequisite_floor_matches_pyproject() -> None:
-    """README's Developer Setup said 'Python ≥ 3.10' long after the floor moved to 3.11."""
-    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    match = re.search(r"\*\*Python ≥ (\d+\.\d+)\*\*", readme)
-    assert match is not None, "README Prerequisites no longer has a '**Python ≥ X.Y**' line"
+def test_developer_guide_prerequisite_floor_matches_pyproject() -> None:
+    """Developer Setup said 'Python ≥ 3.10' long after the floor moved to 3.11."""
+    guide = (_REPO_ROOT / "docs" / "DEVELOPING.md").read_text(encoding="utf-8")
+    match = re.search(r"\*\*Python ≥ (\d+\.\d+)\*\*", guide)
+    assert match is not None, "DEVELOPING.md Prerequisites lost its '**Python ≥ X.Y**' line"
     assert match.group(1) == _requires_python_floor()
 
 
