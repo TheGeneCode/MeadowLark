@@ -102,6 +102,27 @@ class TestConfigPlayerClients:
         missing = [c for c in clients if c not in INNERTUBE_CLIENTS]
         assert not missing, f"default player clients unknown to yt-dlp: {missing}"
 
+    def test_installed_ejs_matches_yt_dlp_script_version(self) -> None:
+        """
+        The installed yt-dlp-ejs must match the solver script version yt-dlp expects.
+
+        yt-dlp rejects a bundled script whose major.minor differs (ejs.py
+        `_get_script`) and falls back to a GitHub download or cache -- also
+        silent, apart from a log warning. With neither available the JS
+        challenges go unsolved and YouTube downloads fail. Fails on the yt-dlp
+        upgrade that bumps the expected version (2026.12.06 wanted 0.9, lock had
+        0.8): raise the yt-dlp-ejs floor and `uv lock --upgrade-package yt-dlp-ejs`.
+        """
+        import yt_dlp_ejs
+        from yt_dlp.extractor.youtube.jsc._builtin import vendor
+        from yt_dlp.utils import version_tuple
+
+        installed = version_tuple(yt_dlp_ejs.version, lenient=True)[:2]
+        expected = version_tuple(vendor.VERSION, lenient=True)[:2]
+        assert installed == expected, (
+            f"yt-dlp-ejs {yt_dlp_ejs.version} installed, yt-dlp expects {vendor.VERSION}"
+        )
+
     def test_custom_env_value(self) -> None:
         with mock.patch.dict(os.environ, {"VID_DL_YT_PLAYER_CLIENT": "android_vr,web"}):
             importlib.reload(_config_mod)
