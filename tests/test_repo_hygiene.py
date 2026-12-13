@@ -70,7 +70,7 @@ def test_docs_plans_not_tracked() -> None:
 
 def test_top_level_plans_dir_ignored_and_not_tracked() -> None:
     assert _is_ignored("plans/example.md"), (
-        "plans/ must stay gitignored -- scripts/release.ps1 runs `git add .`."
+        "plans/ must stay gitignored -- its planning notes carry local paths."
     )
     assert _tracked("plans") == ""
 

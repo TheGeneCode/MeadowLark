@@ -8,6 +8,7 @@ from src.dict_utils import remove_sponsorblock_postprocessor
 from src.logging_utils import log_exception
 
 from .config import ENABLED_RESOLUTIONS, YDL_DOWNLOAD_ERRORS, YDL_EXTRACTION_ERRORS
+from .gated_warnings import GatedWarnings
 from .path_utils import rename_playlist_folders_from_comments
 from .resolutions import MAX_LADDER_DESCENT, height_from_source, lower_heights
 from .settings_dialog import get_str_setting
@@ -312,12 +313,14 @@ class DownloadExecutor:
 
         Attempts a descent to lower resolution rungs (if the requested one is
         gated) and a retry without SponsorBlock (if API down) before reporting
-        final failure.
+        final failure. The descent is skipped when YouTube's own warnings say the
+        failing video is age-restricted or sign-in gated (see ``gated_warnings``).
 
         Returns (success: bool, error_message: str).
         """
+        gated = GatedWarnings()
         try:
-            self._run_download(options, urls)
+            self._run_download(gated.attach(options), urls)
             self._rename_na_folder_if_needed(options, urls)
         except YDL_DOWNLOAD_ERRORS as e:
             title = self._extract_title(urls, options)
@@ -327,7 +330,10 @@ class DownloadExecutor:
             dtype = meta.get("type", meta.get("source", "unknown"))
 
             rung = height_from_source(str(dtype))
-            if rung is not None:
+            gated_hint = gated.hint_for_failure(error_str)
+            if rung is not None and gated_hint is not None:
+                self._emit_message(f"Not retrying '{title}' at lower quality: {gated_hint}")
+            elif rung is not None:
                 success, error_str = self._try_lower_rung_fallback(
                     urls, options, title, error_str, rung
                 )
@@ -347,7 +353,7 @@ class DownloadExecutor:
 
             return (
                 False,
-                f"Error downloading '{title}' (site: {site}, type: {dtype}): {e!s}",
+                f"Error downloading '{title}' (site: {site}, type: {dtype}): {gated.annotate(e)}",
             )
         else:
             return True, ""

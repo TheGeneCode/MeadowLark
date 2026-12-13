@@ -29,7 +29,11 @@ _RULES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
         ),
         (
             "Sign-in / bot check",
-            r"not a bot|sign in to confirm|sign in to view|login required|use --cookies",
+            (
+                r"not a bot|sign in to confirm|sign in to view|login required|use --cookies|"
+                # The gated_warnings hint, and yt-dlp's raw warning it stands in for.
+                r"sign-in required|asked to sign in"
+            ),
         ),
         ("HTTP 403", r"\b403\b|page needs to be reloaded"),
         (

@@ -11,7 +11,7 @@ __pycache__
 *.lock
 .coverage
 .env
-# Planning notes from /plan-feature and /implement-plan stay local (scripts/release.ps1 runs `git add .`).
+# Planning notes from /plan-feature and /implement-plan stay local (they carry local paths).
 plans/
 # Personal editor settings (and AI-agent auto-approve rules) must not be inherited by cloners.
 .vscode/settings.json
