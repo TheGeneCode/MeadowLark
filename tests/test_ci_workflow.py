@@ -281,29 +281,39 @@ def test_release_build_waits_on_the_whole_ci_workflow() -> None:
 
 
 _SKIP_MACOS_INPUT = "skip-macos-tests"
-_SKIP_MACOS_EXCLUDE = {"os": f"${{{{ inputs.{_SKIP_MACOS_INPUT} && 'macos-latest' || '' }}}}"}
+_MACOS_EXCLUDE = {
+    "os": (
+        f"${{{{ (inputs.{_SKIP_MACOS_INPUT} || (github.event_name != 'schedule' && "
+        "github.event_name != 'workflow_dispatch')) && 'macos-latest' || '' }}"
+    )
+}
 
 
 def test_release_ci_gate_drops_macos_test_legs() -> None:
     """
-    An unschedulable macOS runner must not block the Windows release.
+    An unschedulable macOS runner must not block the Windows release, a PR, or a push.
 
     GitHub-hosted macOS arm64 capacity runs out often enough that a leg ends `cancelled`
     ("job was not acquired by Runner", 0 steps) -- v0.5.2, v0.5.3, v0.5.4. Because
     `build: needs: ci` waits on every called job, that one leg held the shipped platform's
     release. `continue-on-error` was tried in v0.5.4 and does not help: it forgives
-    `failure`, not `cancelled`. So release.yml drops the macOS legs outright through a
-    `workflow_call` input; build-macos smoke-tests the .app on its own. Push/PR CI keeps
-    macOS (`inputs` is empty there, so the exclude matches nothing -- the eight-leg shape
-    test covers that side).
+    `failure`, not `cancelled`. From Dec 2026 the macOS legs run only on ci.yml's weekly
+    schedule or its own workflow_dispatch (one exclude, allow-listing those events). The
+    `workflow_call` input still matters: a release.yml dry run reaches ci.yml as
+    workflow_dispatch. build-macos smoke-tests the .app on its own. The eight-leg shape
+    test covers the scheduled side, where the exclude evaluates to "" and matches nothing.
     """
     ci = load_workflow("ci.yml")
-    call = triggers(ci)["workflow_call"]
+    on = triggers(ci)
+    call = on["workflow_call"]
     assert call["inputs"][_SKIP_MACOS_INPUT]["type"] == "boolean"
     assert call["inputs"][_SKIP_MACOS_INPUT]["default"] is False
+    # Without these two triggers the exclude drops macOS from every run, silently.
+    assert on["schedule"], "ci.yml has no schedule: the macOS legs would never run"
+    assert "workflow_dispatch" in on, "ci.yml has no workflow_dispatch: no manual macOS run"
 
     excludes = ci["jobs"]["test"]["strategy"]["matrix"]["exclude"]
-    assert _SKIP_MACOS_EXCLUDE in excludes, f"no input-driven macOS exclude: {excludes!r}"
+    assert _MACOS_EXCLUDE in excludes, f"no event/input-driven macOS exclude: {excludes!r}"
 
     for name in ("test", "lint", "typecheck"):
         assert "continue-on-error" not in ci["jobs"][name], f"{name} must always block"
@@ -318,12 +328,56 @@ def test_skip_macos_exclude_drops_only_macos_when_input_is_true() -> None:
     evaluated = {
         **matrix,
         "exclude": [
-            {"os": "macos-latest"} if entry == _SKIP_MACOS_EXCLUDE else entry
+            {"os": "macos-latest"} if entry == _MACOS_EXCLUDE else entry
             for entry in matrix["exclude"]
         ],
     }
     legs = Counter(combo["os"] for combo in _expand_matrix(evaluated))
     assert legs == {"windows-latest": 4, "ubuntu-latest": 2}
+
+
+def _eval_exclude_os(expression: str, event_name: str, skip_macos: bool) -> str:
+    """
+    Evaluate the one `${{ ... }}` exclude expression for a given event/input.
+
+    GitHub's `&&`/`||` return an operand (not a bool) exactly like Python's `and`/`or`,
+    so a literal translation reproduces the `cond && '' || x` pitfall faithfully.
+    """
+    inner = re.fullmatch(r"\$\{\{ (.+) \}\}", expression)
+    assert inner is not None, f"not a single ${{{{ }}}} expression: {expression!r}"
+    python = (
+        inner.group(1)
+        .replace("inputs.skip-macos-tests", "skip_macos")
+        .replace("github.event_name", "event_name")
+        .replace("&&", " and ")
+        .replace("||", " or ")
+    )
+    assert re.fullmatch(r"[\w\s()!='\-]+", python), f"unexpected syntax: {python!r}"
+    result = eval(  # noqa: S307
+        python, {"__builtins__": {}}, {"skip_macos": skip_macos, "event_name": event_name}
+    )
+    assert isinstance(result, str)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("event_name", "skip_macos", "expected"),
+    [
+        ("push", False, "macos-latest"),
+        ("pull_request", False, "macos-latest"),
+        ("workflow_call", True, "macos-latest"),  # release.yml on a tag push
+        ("workflow_dispatch", True, "macos-latest"),  # release.yml dry run
+        ("schedule", False, ""),
+        ("workflow_dispatch", False, ""),  # manual run of ci.yml itself
+    ],
+    ids=["push", "pr", "release-call", "release-dry-run", "schedule", "manual-dispatch"],
+)
+def test_macos_exclude_expression_by_event(
+    event_name: str, skip_macos: bool, expected: str
+) -> None:
+    """The exclude must yield 'macos-latest' except on schedule/manual dispatch."""
+    (expression,) = (_MACOS_EXCLUDE["os"],)
+    assert _eval_exclude_os(expression, event_name, skip_macos) == expected
 
 
 def test_pyproject_requires_python_floor_matches_helper() -> None:

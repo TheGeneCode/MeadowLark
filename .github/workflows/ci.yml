@@ -14,12 +14,19 @@ on:
       skip-macos-tests:
         type: boolean
         default: false
+  # The only triggers that run the macOS legs (see the matrix exclude). GitHub disables a
+  # schedule after 60 days without repository activity; workflow_dispatch still works then.
+  schedule:
+    # 09:23 UTC Sundays: weekend, off the hour, when hosted macOS capacity is least contended.
+    - cron: "23 9 * * 0"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # event_name keeps a push to main from cancelling the weekly macOS run on the same ref.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,7 +43,7 @@ jobs:
       matrix:
         # Windows (the only shipped platform today) runs the full `requires-python` range;
         # POSIX runs only the floor and the ceiling -- macOS runner minutes are slow (free on
-        # this public repo, but they gate every PR). Excluding (not including) the middle legs
+        # this public repo, but scarce). Excluding (not including) the middle legs
         # means a new ceiling lands on every OS by default; tests/test_ci_workflow.py enforces
         # floor + ceiling on every OS and the full range on Windows.
         os: [windows-latest, ubuntu-latest, macos-latest]
@@ -46,10 +53,14 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.13" }
           - { os: macos-latest, python-version: "3.12" }
           - { os: macos-latest, python-version: "3.13" }
-          # Drops every macOS leg when release.yml sets skip-macos-tests. `inputs` is empty on
-          # push/pull_request, so the expression yields "" there, matches no leg, and macOS
-          # keeps running (and blocking) on every PR.
-          - os: ${{ inputs.skip-macos-tests && 'macos-latest' || '' }}
+          # macOS legs run only on schedule or a manual dispatch of THIS workflow -- never on
+          # push, PR, or release. Hosted macOS capacity ran short from Nov 2026 (queues up to
+          # an hour, legs `cancelled` after ~15 min with 0 steps), turning 1-minute CI into a
+          # long wait. Allow-list, so a new trigger defaults to no macOS. skip-macos-tests is
+          # still needed: a release.yml dry run is also workflow_dispatch to the called
+          # workflow. The condition must yield 'macos-latest' to exclude; `cond && '' || x`
+          # would always yield x.
+          - os: ${{ (inputs.skip-macos-tests || (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')) && 'macos-latest' || '' }}
     env:
       # Selects the interpreter for every uv command in this job. Takes precedence over
       # .python-version, which stays 3.14 for local dev and the release build. Note that
