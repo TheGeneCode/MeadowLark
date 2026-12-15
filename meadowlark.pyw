@@ -111,7 +111,11 @@ from src.settings_dialog import (
 )
 from src.ui_classes import PlaylistDialog
 from src.url_utils import host_matches, strip_watch_later
-from src.version_utils import is_app_update_available, is_yt_dlp_update_available
+from src.version_utils import (
+    is_app_update_available,
+    is_yt_dlp_update_available,
+    yt_dlp_update_tooltip,
+)
 from src.window_download_lists import DownloadListsMixin
 from src.window_layout import LayoutMixin
 from src.window_podcast_check import PodcastCheckMixin
@@ -203,8 +207,9 @@ class MyWindow(
 
         self.playlist_comments = {}
 
-        update_available, _, _ = is_yt_dlp_update_available()
+        update_available, current_ytdlp, latest_ytdlp = is_yt_dlp_update_available()
         self.buttonUpdate.setVisible(update_available)
+        self.buttonUpdate.setToolTip(yt_dlp_update_tooltip(current_ytdlp, latest_ytdlp))
 
         self._maybe_start_auto_app_update_check()
 

@@ -15,6 +15,7 @@ from src.version_utils import (
     is_app_update_available,
     is_yt_dlp_update_available,
     normalize_version,
+    yt_dlp_update_tooltip,
 )
 
 # --- _resolve_app_version ---
@@ -165,6 +166,35 @@ def test_is_yt_dlp_update_available_returns_false_when_up_to_date() -> None:
         assert available is False
         assert current == (2026, 2, 2)
         assert latest == (2026, 2, 2)
+
+
+def test_is_yt_dlp_update_available_ignores_installed_newer_than_pypi() -> None:
+    # A nightly/pre-release newer than PyPI must not offer a "update" that downgrades it.
+    with (
+        patch(
+            "src.version_utils.get_current_yt_dlp_version",
+            return_value="2026.12.14.232711",
+        ),
+        patch(
+            "src.version_utils.get_latest_yt_dlp_version",
+            return_value="2026.12.12",
+        ),
+    ):
+        available, current, latest = is_yt_dlp_update_available()
+        assert available is False
+        assert current == (2026, 12, 14, 232711)
+        assert latest == (2026, 12, 12)
+
+
+def test_yt_dlp_update_tooltip_names_both_versions() -> None:
+    assert yt_dlp_update_tooltip((2026, 12, 6), (2026, 12, 12)) == (
+        "Update yt-dlp 2026.12.6 → 2026.12.12"
+    )
+
+
+def test_yt_dlp_update_tooltip_falls_back_when_version_unknown() -> None:
+    assert yt_dlp_update_tooltip(None, (2026, 12, 12)) == "Update yt-dlp"
+    assert yt_dlp_update_tooltip((2026, 12, 6), None) == "Update yt-dlp"
 
 
 def test_is_yt_dlp_update_available_flag_is_bool_when_version_unknown() -> None:

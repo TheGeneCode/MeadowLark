@@ -106,13 +106,42 @@ def is_yt_dlp_update_available() -> tuple[
     """
     Check whether a newer yt-dlp version is available.
 
+    Strictly newer only: an installed build ahead of PyPI (nightly/pre-release) is not an
+    update — offering one would let the update button downgrade it.
+
     Returns:
         Tuple of (update_available: bool, current_version: tuple, latest_version: tuple).
     """
     current = normalize_version(get_current_yt_dlp_version() or "")
     latest = normalize_version(get_latest_yt_dlp_version() or "")
-    update = bool(current and latest and current != latest)
+    update = bool(current and latest and current < latest)
     return update, current or None, latest or None
+
+
+def yt_dlp_update_tooltip(
+    current: tuple[int, ...] | None,
+    latest: tuple[int, ...] | None,
+) -> str:
+    """
+    Build the update-button tooltip, naming both versions when known.
+
+    The update can be a re-sync of a stale venv to an already-locked version, so showing
+    "installed → latest" makes clear what the click will actually install.
+
+    Args:
+        current: Installed yt-dlp version tuple, or None if unknown.
+        latest: Latest PyPI yt-dlp version tuple, or None if unknown.
+
+    Returns:
+        e.g. "Update yt-dlp 2026.12.6 → 2026.12.12", or "Update yt-dlp" if either is unknown.
+    """
+    if not (current and latest):
+        return "Update yt-dlp"
+
+    def fmt(version: tuple[int, ...]) -> str:
+        return ".".join(map(str, version))
+
+    return f"Update yt-dlp {fmt(current)} → {fmt(latest)}"
 
 
 def get_latest_app_release() -> dict | None:
