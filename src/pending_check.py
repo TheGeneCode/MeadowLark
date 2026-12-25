@@ -1,4 +1,4 @@
-"""The single poll loop that turns parked downloads into queued downloads."""
+"""The single poll (probe, then apply) that turns parked downloads into queued ones."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from .ydl_options import build_podcast_outtmpl
 from .ydl_utils import YdlFactory, extract_release_info
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
 _MAX_ERROR_LEN = 500
@@ -31,11 +31,10 @@ _MAX_ERROR_LEN = 500
 @dataclass(frozen=True)
 class PendingCheckDeps:
     """
-    Everything ``check_pending_queue`` needs from its host.
+    Everything the pending poll needs from its host.
 
-    MyWindow and DownloadService each build one of these; the loop itself stays free of
-    Qt and of either class, which is what lets it be tested with a plain fake and what
-    keeps the two hosts from drifting apart again.
+    MyWindow builds one of these; the poll itself stays free of Qt and of the window,
+    which is what lets it be tested with a plain fake.
     """
 
     path: Path
@@ -147,37 +146,71 @@ def _enqueue_record(deps: PendingCheckDeps, record: PendingRecord) -> bool:
     )
 
 
-def check_pending_queue(deps: PendingCheckDeps) -> list[PendingRecord]:
-    """
-    Probe every parked download; enqueue the ones that became available.
+@dataclass(frozen=True)
+class ProbeResult:
+    """Outcome of probing one parked URL: its info dict, or the error that stopped it."""
 
-    Returns the records still parked afterwards (also written back to the store), so a
-    caller can refresh its UI without re-reading the file.
+    info: dict = field(default_factory=dict)
+    error: Exception | None = None
+    message: str = ""
+
+
+def probe_pending(
+    urls: Iterable[str],
+    *,
+    cookiefile: str | None,
+    ydl_class: YdlFactory | None = None,
+) -> dict[str, ProbeResult]:
+    """
+    Ask yt-dlp about every parked URL (once each); slow, so run it off the GUI thread.
+
+    Worker body: plain values in, results out. It never touches the store, the download
+    queue or a widget; ``apply_probes`` does that on the caller's thread.
+    """
+    results: dict[str, ProbeResult] = {}
+    for url in dict.fromkeys(urls):
+        try:
+            info = extract_release_info(url, cookiefile=cookiefile, ydl_class=ydl_class)
+        # KeyboardInterrupt is a BaseException and deliberately still propagates.
+        except Exception as exc:
+            expected = isinstance(exc, YDL_EXTRACTION_ERRORS)
+            message = f"{'Error' if expected else 'Unexpected error'} checking pending url {url}"
+            log_exception(exc, message)
+            results[url] = ProbeResult(error=exc, message=message)
+        else:
+            results[url] = ProbeResult(info=info)
+    return results
+
+
+def apply_probes(deps: PendingCheckDeps, probes: dict[str, ProbeResult]) -> list[PendingRecord]:
+    """
+    Enqueue the parked downloads that became available and write the rest back.
+
+    Loads the store fresh, because it can change while the probes run: a record removed
+    meanwhile stays removed, and one parked meanwhile (no probe yet) is kept untouched.
+
+    Returns the records still parked afterwards, so a caller can refresh its UI without
+    re-reading the file.
     """
     records = load_pending_queue(deps.path)
     if not records:
         return []
     remaining: list[PendingRecord] = []
     for record in records:
-        url = record.get("url", "")
-        try:
-            info = extract_release_info(url, cookiefile=deps.cookiefile, ydl_class=deps.ydl_class)
-        # KeyboardInterrupt is a BaseException and deliberately still propagates.
-        except YDL_EXTRACTION_ERRORS as exc:
-            deps.log(f"Error checking pending url {url}: {exc}")
-            log_exception(exc, f"Error checking pending url {url}")
-            remaining.append(_mark_error(record, exc))
+        url = record["url"]
+        probe = probes.get(url)
+        if probe is None:
+            remaining.append(record)
             continue
-        except Exception as exc:
-            deps.log(f"Unexpected error checking pending url {url}: {exc}")
-            log_exception(exc, f"Unexpected error checking pending url {url}")
-            remaining.append(_mark_error(record, exc))
+        if probe.error is not None:
+            deps.log(f"{probe.message}: {probe.error}")
+            remaining.append(_mark_error(record, probe.error))
             continue
-        if not info:
+        if not probe.info:
             remaining.append({**record, "last_checked": get_local_timestamp()})
             continue
-        refreshed = _refresh(record, info)
-        if not is_available(info):
+        refreshed = _refresh(record, probe.info)
+        if not is_available(probe.info):
             remaining.append(refreshed)
             continue
         try:

@@ -56,6 +56,10 @@ class WindowState(_QWidgetBase):
         _AppUpdateWorker: type[Any]
         # Parked-download store path, set in MyWindow.__init__.
         pending_queue_path: Path
+        # Pending-check worker state, set in MyWindow._setup_timers.
+        _pending_check_running: bool
+        _pending_recheck_wanted: bool
+        _pending_closing: bool
         # SponsorBlock hold store path, set by SponsorBlockHoldMixin._setup_sponsorblock_hold.
         sponsorblock_hold_path: Path
 

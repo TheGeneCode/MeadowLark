@@ -3,6 +3,8 @@
 # Bodies were moved verbatim from meadowlark.pyw, which ruff never linted (.pyw is outside its
 # default include), so their long lines are exempted here rather than rewrapped in the move.
 
+from functools import partial
+
 import yt_dlp
 from PyQt6.QtCore import Qt
 
@@ -17,8 +19,7 @@ from src.failed_downloads import (
 from src.failed_downloads_dialog import FailedDownloadsDialog
 from src.history_dialog import HistoryDialog
 from src.logging_utils import log_exception
-from src.pending_check import PendingCheckDeps, enqueue_entry
-from src.pending_check import check_pending_queue as run_pending_check
+from src.pending_check import PendingCheckDeps, apply_probes, enqueue_entry, probe_pending
 from src.pending_downloads_dialog import PendingDownloadsDialog
 from src.pending_queue import (
     KIND_LIVE,
@@ -33,6 +34,7 @@ from src.pending_queue import (
 from src.playlist_entry import playlist_entry_target
 from src.playlist_utils import detect_site_from_urls, load_playlist_comments_for_source
 from src.podcast_filtering import append_downloaded_video_ids
+from src.qt_threads import start_daemon_call
 from src.record_table_dialog import refocus_dialog
 from src.release_status import is_not_yet_released, parse_relative_release, to_release_at
 from src.resolutions import source_key
@@ -84,11 +86,58 @@ class DownloadListsMixin(WindowState):
             ydl_class=yt_dlp.YoutubeDL,
         )
 
-    def check_pending_queue(self) -> list[PendingRecord]:
-        """Poll parked downloads, queue any that became available, refresh the UI."""
-        remaining = run_pending_check(self._pending_deps())
-        self._refresh_pending_button(remaining)
-        return remaining
+    def check_pending_queue(self) -> None:
+        """
+        Poll parked downloads, queue any that became available, refresh the UI.
+
+        The probe takes seconds per video (over 10 s cold), so it runs on a worker thread;
+        everything that touches the store, the queue or a widget stays on the GUI thread.
+        """
+        if self._pending_closing:
+            return
+        if self._pending_check_running:
+            # An item parked after the running check took its URL list still needs a probe.
+            self._pending_recheck_wanted = True
+            return
+        try:
+            urls = [r["url"] for r in load_pending_queue(self.pending_queue_path)]
+            if not urls:
+                self._refresh_pending_button([])
+                return
+            deps = self._pending_deps()
+            self._pending_check_running = True
+            start_daemon_call(
+                self,
+                partial(probe_pending, urls, cookiefile=deps.cookiefile, ydl_class=deps.ydl_class),
+                self._on_pending_probed,
+                name="PendingCheckThread",
+            )
+        except Exception as exc:
+            # An exception escaping a Qt slot aborts the interpreter.
+            self._pending_check_running = False
+            log_exception(exc, "Could not start the pending-downloads check")
+
+    def _on_pending_probed(self, probes: object) -> None:
+        """Queue what the finished probe found available, then run any check asked for since."""
+        if self._pending_closing:
+            # Queuing now would un-park a video the exiting app will never download.
+            return
+        try:
+            if not isinstance(probes, dict):
+                self.handle_log_entry("Pending downloads check failed; will retry later.")
+                return
+            self._refresh_pending_button(apply_probes(self._pending_deps(), probes))
+        except Exception as exc:
+            log_exception(exc, "Handling the pending-downloads check failed")
+        finally:
+            self._pending_check_running = False
+            if self._pending_recheck_wanted:
+                self._pending_recheck_wanted = False
+                self.check_pending_queue()
+
+    def _abandon_pending_check(self) -> None:
+        """Ignore a running pending check from here on (window closing); records stay parked."""
+        self._pending_closing = True
 
     def _refresh_failed_button(self) -> None:
         """Sync the warning button's count and visibility with the store."""
@@ -177,8 +226,8 @@ class DownloadListsMixin(WindowState):
 
         yt-dlp raises "Premieres in 6 hours" out of extraction before any info_dict
         exists, so match_filter never sees the video and the error is the only signal
-        we get. The relative time parsed from that message is coarse; the immediate
-        check_pending_queue() below replaces it with the exact release_timestamp (and
+        we get. The relative time parsed from that message is coarse; the background
+        check_pending_queue() started below replaces it with the exact release_timestamp (and
         downloads straight away if the premiere already aired). The playlist id comes from the
         failed record (see ``FailureHook.set_current_url``).
         """

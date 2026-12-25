@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import src.settings_dialog as sd
 from src.path_utils import sanitize_for_path
 from src.pending_queue import (
@@ -123,7 +125,9 @@ def test_pending_queue_round_trips_show_label(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_window_check_pending_queue_restores_show_folder(tmp_path: Path) -> None:
+def test_window_check_pending_queue_restores_show_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """MyWindow (the path the app actually runs) re-files an ended stream by label."""
     vd = import_vid_module()
     path = tmp_path / "pending_queue.json"
@@ -142,7 +146,11 @@ def test_window_check_pending_queue_restores_show_folder(tmp_path: Path) -> None
         buttonPending = SimpleNamespace(setText=lambda _t: None, setVisible=lambda _v: None)
         _pending_dialog = None
         _pending_deps = vd.MyWindow._pending_deps
+        _pending_check_running = False
+        _pending_recheck_wanted = False
+        _pending_closing = False
         check_pending_queue = vd.MyWindow.check_pending_queue
+        _on_pending_probed = vd.MyWindow._on_pending_probed
         _refresh_pending_button = vd.MyWindow._refresh_pending_button
 
         def _create_download_context(self):
@@ -162,6 +170,11 @@ def test_window_check_pending_queue_restores_show_folder(tmp_path: Path) -> None
         def _wire_download_signals(self, _qhook, _qlogger) -> None:
             pass
 
+    monkeypatch.setattr(
+        owner_module(vd, "check_pending_queue"),
+        "start_daemon_call",
+        lambda _parent, fn, on_done, **_kwargs: on_done(fn()),
+    )
     ydl = MagicMock()
     ydl.extract_info.return_value = {"is_live": False, "live_status": None}
     with patch.object(owner_module(vd, "check_pending_queue").yt_dlp, "YoutubeDL") as mock_ydl:

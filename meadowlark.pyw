@@ -229,12 +229,15 @@ class MyWindow(
         self.pending_queue_path = PENDING_QUEUE_FILE
         self.pending_queue_path.parent.mkdir(parents=True, exist_ok=True)
         migrate_legacy_live_queue(LIVE_QUEUE_FILE, self.pending_queue_path)
+        self._pending_check_running = False
+        self._pending_recheck_wanted = False
+        self._pending_closing = False
         self.live_check_timer = QTimer(self)
         self.live_check_timer.setInterval(LIVE_QUEUE_CHECK_INTERVAL_MINUTES * 60 * 1000)
         self.live_check_timer.timeout.connect(self.check_pending_queue)
         self.live_check_timer.start()
-        # Do an initial check on startup
-        self.check_pending_queue()
+        # Initial check, once the window is up: probing a parked video must not delay it.
+        QTimer.singleShot(0, self.check_pending_queue)
 
         # Schedule hourly automated YT Podcasts check (runs at :15 past the hour)
         if PODCAST_AUTO_CHECK:
@@ -649,6 +652,8 @@ class MyWindow(
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         """Ensure background podcast checks are stopped when the window closes."""
         try:
+            # First: the waits below still deliver a probe result that finishes meanwhile.
+            self._abandon_pending_check()
             self._save_open_dialog_geometry()
             self._shutdown_podcast_thread()
             self._shutdown_hold_threads()

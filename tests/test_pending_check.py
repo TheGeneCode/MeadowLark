@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from yt_dlp.utils import DownloadError
 
-from src.pending_check import PendingCheckDeps, check_pending_queue, enqueue_entry
+from src.pending_check import PendingCheckDeps, apply_probes, enqueue_entry, probe_pending
 from src.pending_queue import (
     KIND_LIVE,
     KIND_PREMIERE,
@@ -75,6 +75,14 @@ def make_deps(tmp_path: Path, **overrides: object) -> PendingCheckDeps:
 
 def seed(path: Path, *records: dict) -> None:
     save_pending_queue(path, list(records))
+
+
+def check_pending_queue(deps: PendingCheckDeps) -> list[dict]:
+    """Run one whole poll on this thread; the window runs the probe half on a worker."""
+    urls = [r["url"] for r in load_pending_queue(deps.path)]
+    return apply_probes(
+        deps, probe_pending(urls, cookiefile=deps.cookiefile, ydl_class=deps.ydl_class)
+    )
 
 
 def test_empty_store_returns_empty_and_does_not_probe(tmp_path: Path) -> None:
@@ -606,7 +614,7 @@ def test_duplicate_url_entries_in_store_are_each_processed_independently(
     """
     Two records sharing the same URL (e.g. from a corrupted/hand-edited store).
 
-    check_pending_queue has no url-level dedup; both are probed and both can
+    The URL is probed once, but records are not deduplicated: both can
     survive independently. Documents current behavior rather than asserting
     it is desirable.
     """
@@ -762,3 +770,24 @@ def test_enqueue_entry_recheck_live_keeps_filter_without_target(tmp_path: Path) 
 
     _urls, opts = enqueue.call_args[0]
     assert opts["match_filter"] is inner
+
+
+def test_apply_probes_respects_store_changes_made_during_probe(tmp_path: Path) -> None:
+    removed = make_pending_record("https://yt.com/watch?v=removed", "1080playlists")
+    kept = make_pending_record("https://yt.com/watch?v=kept", "1080playlists")
+    added = make_pending_record("https://yt.com/watch?v=added", "1080playlists")
+    enqueue = Mock()
+    deps = make_deps(
+        tmp_path,
+        enqueue=enqueue,
+        ydl_class=make_ydl_class(const({"live_status": "was_live"})),
+    )
+    probes = probe_pending([removed["url"], kept["url"]], cookiefile="", ydl_class=deps.ydl_class)
+    seed(deps.path, kept, added)
+
+    result = apply_probes(deps, probes)
+
+    enqueue.assert_called_once()
+    assert enqueue.call_args.args[0] == [kept["url"]]
+    assert result == [added]
+    assert load_pending_queue(deps.path) == [added]

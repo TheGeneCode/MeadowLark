@@ -1,8 +1,9 @@
 """Run a plain callable on a QThread and deliver its result on the GUI thread."""
 
+import threading
 from collections.abc import Callable
 
-from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal, pyqtSlot
 
 from .logging_utils import log_exception
 
@@ -75,6 +76,27 @@ def start_call_thread(
     registry[thread] = worker
     thread.start()
     return thread
+
+
+def start_daemon_call(
+    parent: QObject,
+    fn: Callable[[], object],
+    on_done: Callable[[object], None],
+    *,
+    name: str,
+) -> None:
+    """
+    Like ``start_call_thread``, for slow work that is safe to abandon when the app exits.
+
+    A QThread still busy at exit has to be waited for and then terminated, which stalls the
+    close for seconds and can abort the process. A daemon thread just dies with it, so ``fn``
+    must not write anything: it only returns a value.
+    """
+    worker = CallWorker(fn)
+    relay = _ResultRelay(on_done, parent)
+    # Queued explicitly: the emit comes from a Python thread, delivery belongs on the GUI thread.
+    worker.finished.connect(relay.deliver, Qt.ConnectionType.QueuedConnection)
+    threading.Thread(target=worker.run, name=name, daemon=True).start()
 
 
 def shutdown_qthread(thread: QThread | None, *, name: str, log: Callable[[str], None]) -> None:

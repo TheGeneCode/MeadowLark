@@ -4,10 +4,10 @@ Unit tests for MyWindow._on_download_failed / _park_not_yet_released (meadowlark
 These two methods had zero existing test coverage despite being flagged as the
 highest-risk area of the premiere/not-yet-released Phase 2 work: a failed-download
 signal handler that (a) has to correctly distinguish "announced but unaired" from a
-genuine failure, and (b) synchronously re-enters the shared pending-queue poll loop
-(``check_pending_queue``) from inside a GUI-thread slot. A regression here either
-misfiles a real failure as "parked forever" or loses a not-yet-released item to the
-failed-downloads store.
+genuine failure, and (b) re-enters the shared pending-queue poll
+(``check_pending_queue``, its worker run inline here) from inside a GUI-thread slot.
+A regression here either misfiles a real failure as "parked forever" or loses a
+not-yet-released item to the failed-downloads store.
 """
 
 from pathlib import Path
@@ -39,7 +39,11 @@ def _make_win(
         _pending_dialog = None
 
         _pending_deps = vd.MyWindow._pending_deps
+        _pending_check_running = False
+        _pending_recheck_wanted = False
+        _pending_closing = False
         check_pending_queue = vd.MyWindow.check_pending_queue
+        _on_pending_probed = vd.MyWindow._on_pending_probed
         _park_not_yet_released = vd.MyWindow._park_not_yet_released
         _on_download_failed = vd.MyWindow._on_download_failed
         _refresh_failed_button = vd.MyWindow._refresh_failed_button
@@ -65,6 +69,11 @@ def _make_win(
         def _wire_download_signals(self, _qhook, _qlogger) -> None:
             pass
 
+    monkeypatch.setattr(
+        owner_module(vd, "check_pending_queue"),
+        "start_daemon_call",
+        lambda _parent, fn, on_done, **_kwargs: on_done(fn()),
+    )
     win = DummyWin()
     win.logs = []
     win._queued = []
@@ -172,7 +181,7 @@ def test_park_not_yet_released_immediately_enqueues_when_already_available(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """
-    Confirm the synchronous check_pending_queue() call can enqueue right away.
+    Confirm the follow-up check_pending_queue() call can enqueue right away.
 
     The exact-release-time probe run immediately after parking may show the
     item already aired -- it must be enqueued straight away, not just left

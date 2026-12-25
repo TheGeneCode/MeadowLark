@@ -8,7 +8,7 @@ import pytest
 from PyQt6.QtCore import QObject, QThread
 from PyQt6.QtWidgets import QApplication
 
-from src.qt_threads import shutdown_qthread, start_call_thread
+from src.qt_threads import shutdown_qthread, start_call_thread, start_daemon_call
 
 _app = QApplication.instance() or QApplication([])
 
@@ -72,3 +72,29 @@ def test_shutdown_qthread_running_terminates_only_on_quit_timeout(exits_on_quit,
     thread.wait.return_value = exits_on_quit
     shutdown_qthread(thread, name="t", log=lambda _msg: None)
     assert thread.method_calls == expected
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_daemon_call_runs_off_gui_thread_and_delivers_on_it(fails):
+    parent = QObject()
+    ran_on: list[threading.Thread] = []
+    delivered: list[tuple[object, threading.Thread]] = []
+
+    def fn() -> object:
+        ran_on.append(threading.current_thread())
+        if fails:
+            msg = "boom"
+            raise RuntimeError(msg)
+        return 42
+
+    start_daemon_call(
+        parent, fn, lambda r: delivered.append((r, threading.current_thread())), name="t"
+    )
+    deadline = time.monotonic() + 5
+    while not delivered and time.monotonic() < deadline:
+        _app.processEvents()
+        time.sleep(0.005)
+
+    assert delivered == [(None if fails else 42, threading.main_thread())]
+    assert ran_on[0] is not threading.main_thread()
+    assert ran_on[0].daemon  # a non-daemon thread would hold the app open at exit

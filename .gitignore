@@ -4,6 +4,8 @@
 __pycache__
 .DS_Store
 *.txt
+# Rotation backups of the logs (error_log.txt.1) -- *.txt does not match these.
+*.txt.[0-9]*
 .qodo
 .claude/settings.json
 .claude/settings.local.json
