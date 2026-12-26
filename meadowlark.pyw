@@ -99,7 +99,6 @@ from src.podcast_filtering import (
     append_downloaded_video_ids,
     load_downloaded_video_ids,
 )
-from src.pot_provider import check_pot_provider, start_deno_warmup
 from src.progress_smoothing import ProgressSmoother
 from src.resolutions import (
     height_from_source,
@@ -111,17 +110,14 @@ from src.settings_dialog import (
 )
 from src.ui_classes import PlaylistDialog
 from src.url_utils import host_matches, strip_watch_later
-from src.version_utils import (
-    is_app_update_available,
-    is_yt_dlp_update_available,
-    yt_dlp_update_tooltip,
-)
+from src.version_utils import is_app_update_available
 from src.window_download_lists import DownloadListsMixin
 from src.window_layout import LayoutMixin
 from src.window_podcast_check import PodcastCheckMixin
 from src.window_podcast_status import PodcastStatusMixin
 from src.window_settings import SettingsUpdatesMixin
 from src.window_sponsorblock_hold import SponsorBlockHoldMixin
+from src.window_startup_checks import StartupChecksMixin
 from src.ydl_options import (
     build_base_ydl_opts,
     get_source_options,
@@ -161,6 +157,7 @@ class MyWindow(
     DownloadListsMixin,
     SponsorBlockHoldMixin,
     SettingsUpdatesMixin,
+    StartupChecksMixin,
     QWidget,
 ):
     """
@@ -192,6 +189,7 @@ class MyWindow(
         self._setup_ui_layout()
         self._pending_dialog: PendingDownloadsDialog | None = None
         self._setup_queue_and_downloader()
+        self._schedule_startup_checks()
         self._setup_timers()
         self._setup_podcast_state()
         self._setup_sponsorblock_hold()
@@ -206,10 +204,6 @@ class MyWindow(
         self.live_queue_log.connect(self.handle_log_entry)
 
         self.playlist_comments = {}
-
-        update_available, current_ytdlp, latest_ytdlp = is_yt_dlp_update_available()
-        self.buttonUpdate.setVisible(update_available)
-        self.buttonUpdate.setToolTip(yt_dlp_update_tooltip(current_ytdlp, latest_ytdlp))
 
         self._maybe_start_auto_app_update_check()
 
@@ -687,10 +681,11 @@ if __name__ == "__main__":
     if _storage.exists():
         open_local_path(_storage)
 
-    # Every blocking startup probe runs BEFORE window.show(). Explorer creates the
-    # taskbar button on first show and asks the window for its icon (WM_GETICON); a GUI
-    # thread that is not pumping messages for ~1s then (e.g. a cold deno.exe spawn)
-    # makes Explorer fall back to the generic class icon, and it never asks again.
+    # No network or subprocess call from here to app.exec(). Before window.show() it
+    # delays the window. After it, Explorer asks the new window for its taskbar icon
+    # (WM_GETICON), and a GUI thread that is not pumping messages for ~1s (e.g. a cold
+    # deno.exe spawn) gets the generic class icon for good. Slow checks belong in
+    # StartupChecksMixin, which runs them on worker threads once the loop is up.
     # Modal dialogs below are fine anywhere: their exec() pumps messages.
     if not shutil.which("ffmpeg"):
         QMessageBox.warning(
@@ -705,26 +700,6 @@ if __name__ == "__main__":
         else:
             _deno_msg = f"Deno not found at {DENO_EXPECTED_PATH}.\nRun `uv sync` to install it."
         QMessageBox.warning(None, "Deno not found", _deno_msg)
-
-    _pot = check_pot_provider()
-    if not _pot.ok:
-        QMessageBox.warning(
-            None,
-            "PO Token Providers: none",
-            "The YouTube PO-token provider is not fully set up "
-            f"(missing: {_pot.summary()}).\n\n"
-            "High-resolution downloads (1080p and above) will fail with HTTP 403 "
-            '("unable to download video data"). Lower resolutions still work.\n\n'
-            "See the README PO-token setup section to fix this.",
-        )
-    else:
-        # Cold DENO_DIR makes the provider's own 15s script probe time out (~26s cold
-        # vs ~1.5s warm), which silently kills PO-token minting and 403s the first
-        # 1080p download. Warm it off-thread so the UI never waits on it; the download
-        # worker waits on the result before its first item (see QYTQueue._await_deno_warm)
-        # so an early download cannot race a cold probe and lose. Only worth doing when
-        # the provider is otherwise complete -- warm_deno_cache() no-ops anyway if not.
-        start_deno_warmup()
 
     window = MyWindow()
     app.commitDataRequest.connect(window._on_session_commit)

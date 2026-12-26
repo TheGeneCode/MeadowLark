@@ -1,5 +1,11 @@
 """
-Invariant: nothing blocks the GUI thread between the main window's first show and the event loop.
+Invariant: startup never blocks the GUI thread on slow work, before or after the first show.
+
+Before ``window.show()``, a network or subprocess call delays the window, by its whole
+timeout on a bad day. Such checks go in ``src/window_startup_checks.py``, which runs them on
+worker threads once the event loop is up.
+
+Between ``window.show()`` and ``app.exec()`` nothing may run at all:
 
 Explorer builds the taskbar button when the window is first shown and asks it for its
 icon with ``WM_GETICON``. Only a message-pumping GUI thread can answer; if the
@@ -13,9 +19,14 @@ messages, so it cannot starve Explorer's query.
 """
 
 import ast
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 _MAIN_SCRIPT = Path(__file__).parent.parent / "meadowlark.pyw"
+_PROBE = Path(__file__).parent / "_startup_probe.py"
 
 
 def _main_block() -> list[ast.stmt]:
@@ -65,7 +76,37 @@ def test_nothing_blocks_the_gui_thread_between_main_window_show_and_event_loop()
     offenders = [ast.unparse(s).splitlines()[0] for s in gap if not _is_first_run_gate(s)]
     assert offenders == [], (
         "Synchronous work between window.show() and app.exec() starves Explorer's "
-        f"taskbar-icon query; move it before window.show(): {offenders}"
+        f"taskbar-icon query. Do not move it before window.show(), which delays the window: "
+        f"run it on a worker from StartupChecksMixin: {offenders}"
+    )
+
+
+def test_no_network_or_subprocess_on_the_gui_thread_before_the_event_loop(
+    tmp_path: Path,
+) -> None:
+    """Run the real startup in a child process; see tests/_startup_probe.py."""
+    env = os.environ | {
+        "QT_QPA_PLATFORM": "offscreen",
+        "VID_DL_RESOURCES_DIR": str(tmp_path / "resources"),
+        # Missing on purpose: an existing one is opened in the file manager.
+        "VID_DL_VIDEO_STORAGE_DIR": str(tmp_path / "absent"),
+        "VID_DL_APP_UPDATE_AUTO_CHECK": "false",
+    }
+    proc = subprocess.run(  # noqa: S603 -- fixed argv, this interpreter
+        [sys.executable, str(_PROBE), str(_MAIN_SCRIPT)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout.splitlines()[-1])
+    assert report["shown_before_exec"], "the main window was not shown before app.exec()"
+    assert report["blocking"] == [], (
+        "Slow work on the GUI thread delays the main window; run it on a worker from "
+        "StartupChecksMixin"
     )
 
 

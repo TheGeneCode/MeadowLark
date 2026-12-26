@@ -109,7 +109,7 @@ class LayoutMixin(WindowState):
         self.buttonUpdate = QPushButton(status_icon(StatusIcon.UPDATE), "")
         self.buttonUpdate.setToolTip("Update yt-dlp")
         self.buttonUpdate.clicked.connect(lambda: self.request_detected([], "Update"))
-        self.buttonUpdate.setVisible(True)
+        self.buttonUpdate.setVisible(False)  # StartupChecksMixin shows it
         self.buttonSettings = QPushButton("⚙")
         self.buttonSettings.clicked.connect(self._open_settings)
         self.buttonFailed = QPushButton("⚠")
