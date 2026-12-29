@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import queue
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from pathlib import Path
     from typing import Any
 
@@ -84,6 +84,7 @@ class WindowState(_QWidgetBase):
             ydl_opts: dict,
             *,
             bypass_sponsorblock_wait: bool = False,
+            known_unavailable: Collection[str] = frozenset(),
         ) -> tuple[list, list, bool, list, list]: ...
         def _on_podcast_check_finished(
             self,

@@ -27,6 +27,7 @@ from src.config import PODCAST_STATUS_GEOMETRY_KEY, YDL_COMMON_ERRORS
 from src.logging_utils import log_exception
 from src.playlist_utils import detect_site_from_urls
 from src.podcast_filtering import parse_scheduled_time_from_error, parse_video_id_from_error
+from src.unavailable_videos import load_known_unavailable_ids
 from src.window_base import WindowState
 from src.window_geometry import GeometryMemoryDialog
 from src.ydl_utils import extract_playlist_info
@@ -387,6 +388,7 @@ class PodcastStatusMixin(WindowState):
             [playlist_url],
             ydl_opts,
             bypass_sponsorblock_wait=True,
+            known_unavailable=load_known_unavailable_ids(),
         )
 
         # merge the single returned status into the existing list so we don't wipe

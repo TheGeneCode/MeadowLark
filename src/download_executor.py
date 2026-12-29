@@ -8,6 +8,7 @@ from src.dict_utils import remove_sponsorblock_postprocessor
 from src.logging_utils import log_exception
 
 from .config import ENABLED_RESOLUTIONS, YDL_DOWNLOAD_ERRORS, YDL_EXTRACTION_ERRORS
+from .failure_reason import RUN_ERROR_PREFIX
 from .gated_warnings import GatedWarnings
 from .path_utils import rename_playlist_folders_from_comments
 from .resolutions import MAX_LADDER_DESCENT, height_from_source, lower_heights
@@ -353,7 +354,7 @@ class DownloadExecutor:
 
             return (
                 False,
-                f"Error downloading '{title}' (site: {site}, type: {dtype}): {gated.annotate(e)}",
+                f"{RUN_ERROR_PREFIX} '{title}' (site: {site}, type: {dtype}): {gated.annotate(e)}",
             )
         else:
             return True, ""

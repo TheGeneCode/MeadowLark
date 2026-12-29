@@ -18,6 +18,7 @@ from src.download_executor import ON_URL_START_KEY, DownloadExecutor
 from src.failed_downloads import (
     ErrorCapturingLogger,
     FailureHook,
+    is_unavailable_error_line,
     make_failed_record,
     progress_item_key,
 )
@@ -88,11 +89,15 @@ class QLogger(QObject):
         """
         Log an error message using the module logger and emit the message_changed signal.
 
+        A private, removed or members-only video is expected and already listed in Failed
+        Downloads, so it is logged as a warning, which error_log.txt leaves out.
+
         Args:
             msg (str): The error message to log and emit.
         """
         logger = logging.getLogger(__name__)
-        logger.error(msg)
+        level = logging.WARNING if is_unavailable_error_line(msg) else logging.ERROR
+        logger.log(level, msg)
         self._tee(logging.ERROR, msg)
         self.message_changed.emit(msg)
 
@@ -497,6 +502,13 @@ class QYTQueue(QThread):
             error_str,
         )
 
+    def _report_entry_failures(self, failure_hook: FailureHook) -> None:
+        """Show the run's count of unavailable videos, then file every entry failure."""
+        if summary := failure_hook.unavailable_summary():
+            logging.getLogger(__name__).info(summary)
+            self.message_changed.emit(summary)
+        failure_hook.flush()
+
     def download(self, urls: list, options: dict) -> None:
         """
         Download videos from URLs using yt-dlp with fallback strategies.
@@ -572,7 +584,7 @@ class QYTQueue(QThread):
             # Runs on both paths: a playlist can fail entries while execute()
             # still reports overall success. Phase 2's dedupe-by-key absorbs the
             # overlap when the hook and the batch record catch the same video.
-            failure_hook.flush()
+            self._report_entry_failures(failure_hook)
         except Exception as exc:
             log_exception(exc, f"QYTQueue.download: unexpected error for {urls}")
             raise

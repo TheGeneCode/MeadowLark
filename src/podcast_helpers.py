@@ -1,8 +1,10 @@
 """Podcast helper functions for extracting latest accessible entries and caching."""
 
+from collections.abc import Collection
 from typing import Any
 
 from src.exceptions import PodcastResolutionError
+from src.unavailable_videos import is_still_withheld
 from src.ydl_utils import extract_playlist_info
 
 MAX_LOOKAHEAD = 5
@@ -11,6 +13,7 @@ MAX_LOOKAHEAD = 5
 
 def fetch_latest_accessible_entry(
     url: str,
+    known_unavailable: Collection[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
     """
     Fetch the latest accessible (non-private) entry from a playlist URL.
@@ -34,15 +37,21 @@ def fetch_latest_accessible_entry(
     encountered. The original ``info`` dict from yt-dlp is also returned so
     that callers can derive a playlist label.
 
+    An entry in ``known_unavailable`` (recently failed as private, removed or members-only)
+    whose metadata still shows it as withheld is passed over the same way. If that leaves no
+    accessible entry, the entries list is empty instead of an error: the failures are already
+    listed in Failed Downloads, and an hourly check would report the same error every time.
+
     The original exception is re-raised if the playlist has no accessible
     entries; callers may let it bubble up so the existing error-path logic can apply.
 
     Args:
         url: A playlist or channel URL to process.
+        known_unavailable: Video ids to pass over while they are still withheld.
 
     Returns:
         A tuple containing:
-        - entries (list): List containing the latest accessible entry.
+        - entries (list): List containing the latest accessible entry, or empty (see above).
         - skipped (bool): True if a private video was skipped, False otherwise.
         - info (dict): The original info dict from yt-dlp for playlist metadata.
 
@@ -54,6 +63,7 @@ def fetch_latest_accessible_entry(
     """
     original_exc: Exception | None = None
     private_video_case = False
+    known_info: dict[str, Any] | None = None
     # try progressively larger tail slices rather than full scrape
     for n in range(1, MAX_LOOKAHEAD + 1):
         try:
@@ -79,8 +89,15 @@ def fetch_latest_accessible_entry(
             private_video_case = True
             original_exc = original_exc or Exception("Private video")
             continue
+        # Playlist entries only: a watch URL that extracted at all is accessible.
+        if "entries" in info and cand.get("id") in known_unavailable and is_still_withheld(cand):
+            known_info = info
+            continue
         # found a non-private entry
         return [cand], bool(n > 1 or original_exc is not None), info
+
+    if known_info is not None:
+        return [], True, known_info
 
     # exhausted lookahead window or playlist ended
     if original_exc and not private_video_case:

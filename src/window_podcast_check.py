@@ -5,7 +5,9 @@
 # ruff: noqa: E501
 
 import contextlib
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from PyQt6.QtCore import QThread, QTimer
 from PyQt6.QtWidgets import QApplication
@@ -33,6 +35,7 @@ from src.podcast_helpers import fetch_latest_accessible_entry
 from src.qt_threads import shutdown_qthread
 from src.settings_dialog import get_int_setting, get_setting
 from src.status_icons import StatusIcon, status_icon
+from src.unavailable_videos import load_known_unavailable_ids
 from src.window_base import WindowState
 from src.ydl_options import build_podcast_outtmpl, podcast_base_dir
 
@@ -113,7 +116,10 @@ class PodcastCheckMixin(WindowState):
             worker_ydl_opts.pop("logger", None)
             worker_ydl_opts.pop("progress_hooks", None)
             worker = self._PodcastCheckWorker(
-                self._filter_audio_playlist_urls,
+                partial(
+                    self._filter_audio_playlist_urls,
+                    known_unavailable=load_known_unavailable_ids(),
+                ),
                 urls,
                 worker_ydl_opts,
             )
@@ -290,6 +296,7 @@ class PodcastCheckMixin(WindowState):
         ydl_opts: dict,
         *,
         bypass_sponsorblock_wait: bool = False,
+        known_unavailable: Collection[str] = frozenset(),
     ) -> tuple[list, list, bool, list, list]:
         """
         Expand playlist URLs and return enriched objects with per-episode URL and resolved playlist label.
@@ -302,7 +309,8 @@ class PodcastCheckMixin(WindowState):
         hard error and mark the entire podcast as broken; we now detect that
         case, skip the private entry and pretend the previous accessible video
         is the latest.  ``messages`` will include an informational note and
-        ``had_error`` remains False when skipping a private item.
+        ``had_error`` remains False when skipping a private item.  The same goes for
+        a ``known_unavailable`` video (see ``fetch_latest_accessible_entry``).
 
         pending_urls is a
         list of video URLs for which SponsorBlock info was not yet present. had_error will be True
@@ -321,15 +329,18 @@ class PodcastCheckMixin(WindowState):
 
         for url in urls:
             try:
-                entries, skipped, info = fetch_latest_accessible_entry(url)
-                if skipped:
+                entries, skipped, info = fetch_latest_accessible_entry(url, known_unavailable)
+                if skipped and entries:
                     messages.append(
-                        f"Latest episode for podcast {url} is private - using previous accessible video",
+                        f"Latest episode for podcast {url} is private, removed or members-only - using previous accessible video",
                     )
                 playlist_label = _label_from_comments(
                     url, audio_pl_comments
                 ) or resolve_playlist_label(info, url)
                 status_entry = _make_podcast_status_entry(playlist_label, url)
+                if not entries:
+                    status_entry["status"] = "Unavailable"
+                    messages.append(f"Latest episodes for podcast {url} are all unavailable")
 
                 vid: str | None = None
                 for entry in entries:

@@ -109,6 +109,7 @@ from src.settings_dialog import (
     _init_runtime_settings,
 )
 from src.ui_classes import PlaylistDialog
+from src.unavailable_videos import load_known_unavailable_ids
 from src.url_utils import host_matches, strip_watch_later
 from src.version_utils import is_app_update_available
 from src.window_download_lists import DownloadListsMixin
@@ -588,7 +589,7 @@ class MyWindow(
     # --- Live queue management ---
     def make_match_filter(self, source: str, label: str | None = None) -> Callable:
         """
-        Build a match_filter that skips live/upcoming videos and queues them.
+        Build a match_filter that queues live/upcoming videos and skips known-unavailable ones.
 
         Args:
             source: The download source identifier.
@@ -599,6 +600,7 @@ class MyWindow(
             source,
             add_to_queue_fn=partial(self.add_to_live_queue, label=label),
             log_fn=self.live_queue_log.emit,
+            known_unavailable=load_known_unavailable_ids(),
         )
 
     def _create_download_context(self) -> tuple[qyt.QHook, qyt.QLogger, dict]:

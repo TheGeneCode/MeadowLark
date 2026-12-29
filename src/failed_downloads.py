@@ -9,6 +9,7 @@ from typing import Any
 from genekit.atomic_write import atomic_write_text
 from yt_dlp.extractor.youtube import YoutubePlaylistIE
 
+from .failure_reason import UNAVAILABLE_SKIP_PREFIX, is_unavailable_failure
 from .logging_utils import get_local_timestamp, log_exception
 from .playlist_entry import YOUTUBE_PLAYLIST_URL, MatchFilter, playlist_id_of
 from .url_utils import extract_video_id
@@ -69,6 +70,12 @@ def _entry_url(ie: str, vid: str) -> str:
     if ie.startswith("youtube:") and YoutubePlaylistIE.suitable(vid):
         return YOUTUBE_PLAYLIST_URL.format(vid)
     return vid
+
+
+def is_unavailable_error_line(line: str) -> bool:
+    """Say whether a yt-dlp ERROR line reports a private, removed or members-only video."""
+    match = _ENTRY_ERROR_RE.match(line.strip())
+    return match is not None and is_unavailable_failure(match.group("reason"))
 
 
 def load_failed_downloads(path: Path) -> list[FailedRecord]:
@@ -233,6 +240,7 @@ class FailureHook:
         self._current_playlist_id: str | None = None
         # Per-run id -> title seen in flat playlist entries; never persisted.
         self._titles: dict[str, str] = {}
+        self._skipped_unavailable = 0
 
     def _vid_id(self, info: dict) -> str:
         return progress_item_key(info)
@@ -252,7 +260,10 @@ class FailureHook:
 
         def _mf(info: Mapping[str, Any], incomplete: bool = False) -> str | None:
             self._remember_title(info)
-            return inner(info, incomplete=incomplete) if inner is not None else None
+            reason = inner(info, incomplete=incomplete) if inner is not None else None
+            if isinstance(reason, str) and reason.startswith(UNAVAILABLE_SKIP_PREFIX):
+                self._skipped_unavailable += 1
+            return reason
 
         return _mf
 
@@ -342,6 +353,16 @@ class FailureHook:
             title=self._title_for(vid),
             error=match.group("reason").strip(),
             playlist_id=self._current_playlist_id,
+        )
+
+    def unavailable_summary(self) -> str | None:
+        """Count this run's private, removed and members-only videos; call before ``flush``."""
+        failed = sum(is_unavailable_failure(r["error"]) for r in self._buffered.values())
+        if not failed and not self._skipped_unavailable:
+            return None
+        return (
+            f"Private, removed or members-only videos: {failed} failed, "
+            f"{self._skipped_unavailable} skipped (already in Failed Downloads)"
         )
 
     def flush(self) -> None:

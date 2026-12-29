@@ -47,7 +47,9 @@ def _run(vd, monkeypatch, tmp_path, entry, *, archived_ids=(), cache=None) -> di
     monkeypatch.setattr(pc, "load_playlist_comments_for_source", lambda _source: {})
     archive = tmp_path / "archive.txt"
     archive.write_text("".join(f"youtube {v}\n" for v in archived_ids), encoding="utf-8")
-    monkeypatch.setattr(pc, "fetch_latest_accessible_entry", lambda _url: ([entry], False, {}))
+    monkeypatch.setattr(
+        pc, "fetch_latest_accessible_entry", lambda _url, _known: ([entry], False, {})
+    )
     win = _make_dummy_win(vd, cache=cache)
     _, _, _, _, statuses = vd.MyWindow._filter_audio_playlist_urls(
         win, [URL], {"download_archive": str(archive)}
@@ -131,7 +133,7 @@ def test_filter_ignores_fresh_cache_entry_and_always_calls_fetch(vd, monkeypatch
     entry = _entry()
     calls: list[str] = []
 
-    def fake_fetch(url: str):
+    def fake_fetch(url: str, _known):
         calls.append(url)
         return [entry], False, {}
 

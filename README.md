@@ -314,6 +314,8 @@ When a download fails, MeadowLark records it instead of letting it scroll past i
 
 Click it to open the **Failed Downloads** window, a list of every failed item with the time it failed, the site, the download type (the resolution preset, audio, or playlist), the reason (Members only, Private, Removed, …), and the title. Hover any row to see the full error message that caused the failure. Private and removed videos show `[Title unavailable] <id>` because YouTube hides their titles from everyone but the owner; members-only videos from a playlist show their real title. An item also leaves the list by itself as soon as that video downloads successfully (from a retry, a playlist scan, or dropping it again).
 
+While a video is listed as Private, Removed, or Members only, playlist runs and podcast checks skip it for as long as YouTube still shows it that way. It is tried again once YouTube lists it normally, and at least every 30 days. **Retry** tries it right away.
+
 Select one or more rows (Ctrl-click, Shift-click, or Ctrl+A for all) and use — each action applies to every selected row, skipping any it can't handle:
 
 - **Retry** — re-queues the download exactly as if you had dropped the URL again. Already-completed entries of a playlist are skipped via the archive, so only the failed parts download. If it fails a second time, it reappears in the list with a fresh timestamp.
