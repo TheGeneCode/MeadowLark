@@ -438,8 +438,7 @@ class QYTQueue(QThread):
         """
         Note a yt-dlp ERROR line for ``item_finished`` and hand it to *failure_hook*.
 
-        Some errors (a 403 on the media itself, a failed postprocessor) name no video, so the
-        hook drops them and this line is their only trace.
+        The hook drops an error it cannot tie to a video, and then this line is its only trace.
         """
         self._item_error = line.strip().removeprefix("ERROR:").strip()
         failure_hook.record_log_error(line)
@@ -567,8 +566,7 @@ class QYTQueue(QThread):
             # later be re-downloaded into the playlist folder instead of NA/ (BACKLOG #23).
             options[ON_URL_START_KEY] = failure_hook.set_current_url
 
-            # An entry that dies during *extraction* (unavailable, private,
-            # removed) never reaches the progress hooks, so under
+            # yt-dlp never reports a failed entry to the progress hooks, so under
             # ignoreerrors="only_download" -- where the run correctly carries on to
             # the next entry -- its ERROR line through the logger is the only
             # signal it failed. Without ignoreerrors the error aborts the run and
@@ -578,13 +576,15 @@ class QYTQueue(QThread):
             capture_extraction_errors = bool(options.get("ignoreerrors")) and (
                 base_logger is not None
             )
-            # The same gate covers title capture: only record_log_error, which runs only under
-            # ignoreerrors, consumes the titles that wrap_match_filter remembers.
+            # The same gate covers entry capture: only record_log_error, which runs only under
+            # ignoreerrors, consumes the entries that wrap_match_filter remembers.
             had_match_filter = "match_filter" in options
             base_match_filter = options.get("match_filter")
             if capture_extraction_errors:
                 options["logger"] = ErrorCapturingLogger(
-                    base_logger, partial(self._record_error_line, failure_hook)
+                    base_logger,
+                    partial(self._record_error_line, failure_hook),
+                    failure_hook.start_next_item,
                 )
                 options["match_filter"] = failure_hook.wrap_match_filter(base_match_filter)
 

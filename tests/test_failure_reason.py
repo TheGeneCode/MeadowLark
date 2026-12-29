@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.failure_reason import classify_failure
+from src.failure_reason import classify_failure, is_unavailable_failure
 
 
 @pytest.mark.parametrize(
@@ -54,3 +54,7 @@ def test_classify_blank_and_non_string(error: object) -> None:
 )
 def test_classify_rule_priority_and_word_boundaries(error: str, label: str) -> None:
     assert classify_failure(error) == label
+
+
+def test_postprocessing_error_quoting_a_private_title_is_not_unavailable() -> None:
+    assert not is_unavailable_failure("Postprocessing: cannot open 'My private video.mp4'")

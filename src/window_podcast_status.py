@@ -380,13 +380,15 @@ class PodcastStatusMixin(WindowState):
         # build ydl options similarly to the normal request path
         _, _, ydl_opts = self._create_download_context()
         properties = self.get_options([playlist_url], "audio_playlists")
-        if properties:
-            ydl_opts = self.append_properties(ydl_opts, properties)
-            # attach metadata used by history/logging code
-            ydl_opts["qmeta"] = {
-                "site": detect_site_from_urls([playlist_url]),
-                "type": "audio_playlists",
-            }
+        if not properties:
+            # Archive-only mode: get_options wrote the ids to the archive instead.
+            return
+        ydl_opts = self.append_properties(ydl_opts, properties)
+        # attach metadata used by history/logging code
+        ydl_opts["qmeta"] = {
+            "site": detect_site_from_urls([playlist_url]),
+            "type": "audio_playlists",
+        }
 
         # perform filtering immediately on the main thread
         to_download, pending, had_error, messages, statuses2 = self._filter_audio_playlist_urls(

@@ -224,7 +224,7 @@ def test_podcast_check_worker_receives_stored_ids(
 def test_download_now_passes_stored_ids(vd: ModuleType) -> None:
     win = MagicMock(_podcast_last_statuses=[{"url": "u"}])
     win._create_download_context.return_value = (None, None, {})
-    win.get_options.return_value = {}
+    win.get_options.return_value = {"format": "bestaudio"}
     win._filter_audio_playlist_urls.return_value = ([], [], False, [], [])
 
     vd.MyWindow._download_podcast_now_action(win, 0)

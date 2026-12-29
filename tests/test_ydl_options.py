@@ -1,8 +1,11 @@
 """Unit tests for src.ydl_options builders."""
 
+import sys
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from yt_dlp import YoutubeDL
 
 from src.dict_utils import DEFAULT_POSTPROCESSORS, merge_dicts_recursive
 from src.resolutions import RESOLUTION_PRESETS
@@ -244,3 +247,18 @@ def test_get_source_options_whitespace_padded_numeric_source_still_parses() -> N
     """
     opts = get_source_options(" 1080")
     assert "height<=1080" in opts["format"]
+
+
+def test_base_opts_keep_error_lines_plain_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A coloured "ERROR:" matches none of the patterns that fill Failed Downloads."""
+    ydl_module = sys.modules[YoutubeDL.__module__]
+    monkeypatch.setattr(ydl_module, "supports_terminal_sequences", lambda _stream: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    logger = MagicMock()
+    base = build_base_ydl_opts(logger, MagicMock())
+    params: Any = {"logger": logger, "ignoreerrors": True, "color": base.get("color")}
+
+    YoutubeDL(params, auto_init=False).report_error("boom")
+
+    logger.error.assert_called_with("ERROR: boom")

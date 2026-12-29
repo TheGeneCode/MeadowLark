@@ -1173,3 +1173,94 @@ def test_add_keeps_new_real_title_over_older_real_title(store: Path) -> None:
 def test_add_placeholder_over_placeholder_keeps_new(store: Path) -> None:
     add_failed_download(store, _rec("[Title unavailable] vid1"))
     assert add_failed_download(store, _rec("https://y/K"))[0]["title"] == "https://y/K"
+
+
+# --- ERROR lines that name no video belong to the entry last let through ---
+
+_MEDIA_403 = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+
+
+def test_bare_error_uses_the_watch_url_for_a_flat_short() -> None:
+    """A later success reports the watch URL, which would never clear a /shorts/ record."""
+    hook, captured = _hook_with_capture()
+    hook.set_current_url(_playlist_url(_PL))
+    flat = {"id": "vid1", "ie_key": "Youtube", "url": "https://www.youtube.com/shorts/vid1"}
+    hook.wrap_match_filter(None)(flat, incomplete=True)
+
+    record = _file_error(hook, captured, _MEDIA_403)
+
+    assert record["urls"] == ["https://www.youtube.com/watch?v=vid1"]
+    assert record["playlist_id"] == _PL
+
+
+@pytest.mark.parametrize("ending", ["skipped entry", "next url"])
+def test_bare_error_is_not_blamed_on_an_earlier_entry(ending: str) -> None:
+    hook, captured = _hook_with_capture()
+    mf = hook.wrap_match_filter(lambda info, **_kw: "skip" if info["id"] == "vid2" else None)
+    mf({"id": "vid1", "title": "t"}, incomplete=True)
+    if ending == "skipped entry":
+        assert mf({"id": "vid2", "title": "t"}, incomplete=True) == "skip"
+    else:
+        hook.set_current_url(_playlist_url(_PL))
+
+    hook.record_log_error(_MEDIA_403)
+    hook.flush()
+
+    assert captured == []
+
+
+def test_verbose_traceback_is_not_a_bare_error() -> None:
+    hook, captured = _hook_with_capture()
+    hook.wrap_match_filter(None)({"id": "vid1", "title": "t"}, incomplete=True)
+    hook.record_log_error("Traceback (most recent call last):\n  ERROR: x")
+    hook.flush()
+
+    assert captured == []
+
+
+def test_bare_error_is_discarded_when_the_entry_later_finishes() -> None:
+    hook, captured = _hook_with_capture()
+    hook.wrap_match_filter(None)({"id": "vid1", "title": "t"}, incomplete=True)
+    hook.record_log_error(_MEDIA_403)
+    hook({"status": "finished", "info_dict": {"id": "vid1"}})
+    hook.flush()
+
+    assert captured == []
+
+
+def test_second_bare_error_for_an_entry_keeps_the_first() -> None:
+    hook, captured = _hook_with_capture()
+    hook.wrap_match_filter(None)({"id": "vid1", "title": "t"}, incomplete=True)
+    hook.record_log_error(_MEDIA_403)
+    hook.record_log_error("ERROR: Postprocessing: boom")
+    hook.flush()
+
+    assert [r["error"] for r in captured] == [_MEDIA_403.removeprefix("ERROR: ")]
+
+
+def test_raising_inner_filter_leaves_no_current_entry() -> None:
+    """yt-dlp logs what the filter raised; it must not land on the previous video."""
+    hook, captured = _hook_with_capture()
+    mf = hook.wrap_match_filter(MagicMock(side_effect=[None, ValueError("x")]))
+    mf({"id": "vid1", "title": "t"}, incomplete=True)
+    with pytest.raises(ValueError, match="x"):
+        mf({"id": "vid2", "title": "t"}, incomplete=True)
+    hook.record_log_error("ERROR: x")
+    hook.flush()
+
+    assert captured == []
+
+
+def test_wrap_match_filter_survives_a_mapping_whose_get_raises() -> None:
+    class _Hostile(dict):
+        def get(self, *_args: object) -> object:
+            raise RuntimeError
+
+    hook, captured = _hook_with_capture()
+    mf = hook.wrap_match_filter(None)
+    mf({"id": "vid1", "title": "t"}, incomplete=True)
+
+    assert mf(_Hostile(), incomplete=True) is None
+    hook.record_log_error(_MEDIA_403)
+    hook.flush()
+    assert captured == []

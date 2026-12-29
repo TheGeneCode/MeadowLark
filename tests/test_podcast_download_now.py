@@ -34,7 +34,8 @@ def win(vd: ModuleType, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         _podcast_check_running=False,
     )
     window._create_download_context.return_value = (None, None, {})
-    window.get_options.return_value = {}
+    window.get_options.return_value = {"format": "bestaudio"}
+    window.append_properties.side_effect = lambda opts, props: {**opts, **props}
 
     def store_rows(*args: object) -> None:
         window._podcast_last_statuses = args[5]
@@ -210,6 +211,22 @@ def test_second_download_now_queuing_nothing_keeps_first_registered(
     assert win._filter_audio_playlist_urls.call_count == 2
 
 
+def test_archive_only_mode_queues_nothing_and_keeps_the_row(
+    vd: ModuleType, win: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With "Skip download" on, get_options archives the playlist and returns None."""
+    _use_real_handlers(vd, win, monkeypatch, tmp_path, _NEW_EPISODE)
+    win.checkSkipDownload.isChecked.return_value = True
+    win.get_options = MethodType(vd.MyWindow.get_options, win)
+
+    vd.MyWindow._download_podcast_now_action(win, 0)
+
+    win.skip_downloading.assert_called_once_with(["u"], "audio_playlists")
+    win.downloadQueue.put.assert_not_called()
+    assert _statuses(win) == ["Old", "Ready"]
+    assert win._podcasts_downloading == {}
+
+
 # --- The row after the queued download ran, through the real worker and signal wiring ---
 
 _Execute = Callable[[list, dict], tuple[bool, str]]
@@ -274,7 +291,7 @@ def _run_worker(win: MagicMock, monkeypatch: pytest.MonkeyPatch, execute: _Execu
         (_saves, "Downloaded"),
         (_logs_error_then_saves, "Downloaded"),
         (_logs_error("ERROR: [youtube] L2xdoQIJ78A: Private video"), "Failed: Private video"),
-        # No [extractor] prefix, so this one reaches neither Failed Downloads nor the history.
+        # Names no video and the fake run showed no entry, so Failed Downloads never gets it.
         (
             _logs_error("ERROR: unable to download video data: HTTP Error 403: Forbidden"),
             "Failed: unable to download video data: HTTP Error 403: Forbidden",

@@ -29,6 +29,11 @@ _ENTRY_ERROR_RE = re.compile(
     r"ERROR:\s+\[(?P<ie>[^\]\s]+)\]\s+(?P<vid>[\w-]+):\s+(?P<reason>.+)",
     re.DOTALL,
 )
+# Errors past extraction (a 403 on the media itself, a failed postprocessor) name no video.
+_BARE_ERROR_RE = re.compile(r"ERROR:\s+(?P<reason>.+)", re.DOTALL)
+# Logged for each playlist entry, after match_filter saw the flat entry and before extraction.
+_NEXT_ITEM_PREFIX = "[download] Downloading item "
+_ENTRY_KEYS = ("id", "title", "webpage_url", "url", "playlist_id", "ie_key")
 _YOUTUBE_WATCH_URL = "https://www.youtube.com/watch?v={}"
 _UNKNOWN_TITLE = "(unknown title)"
 _UNTITLED_PREFIX = "[Title unavailable]"
@@ -222,10 +227,12 @@ class FailureHook:
     Progress hook buffering per-entry download errors.
 
     With ignoreerrors="only_download" (playlist sources), a failing entry never
-    raises out of DownloadExecutor.execute - the only signal is a progress event
-    with status == "error". A later "finished"/postprocessing event for the same
-    video id means a fallback (720p / no-SponsorBlock) succeeded, so the buffered
-    failure is discarded. flush() reports what remains.
+    raises out of DownloadExecutor.execute - the only signal is its ERROR line, see
+    record_log_error. (yt-dlp documents a progress event with status == "error" but
+    never sends one; it is handled in case that changes.) A later
+    "finished"/postprocessing event for the same video id means the video was
+    downloaded after all, so the buffered failure is discarded. A postprocessing error
+    comes after "finished" and so stays. flush() reports what remains.
     """
 
     def __init__(
@@ -240,6 +247,9 @@ class FailureHook:
         self._current_playlist_id: str | None = None
         # Per-run id -> title seen in flat playlist entries; never persisted.
         self._titles: dict[str, str] = {}
+        # The entry yt-dlp is working on, which an ERROR line naming no video belongs to.
+        self._current_entry: dict[str, Any] | None = None
+        self._flat_entry_seen = False
         self._skipped_unavailable = 0
 
     def _vid_id(self, info: dict) -> str:
@@ -247,38 +257,55 @@ class FailureHook:
 
     def wrap_match_filter(self, inner: MatchFilter | None) -> MatchFilter:
         """
-        Return a match_filter that remembers each entry's title, then defers to *inner*.
+        Return a match_filter that remembers each entry, then defers to *inner*.
 
         yt-dlp hands every flat playlist entry to match_filter (incomplete=True) *before*
         extracting it. For members-only videos that flat entry is the only place the title
         is visible to us: the extraction that follows fails, and its ERROR line names only
         the id. Private/removed entries carry title=None there, so they stay untitled.
+        It is called again with the extracted video, just before the download. An entry
+        that *inner* lets through is the current one until the next call.
         Capture must never raise; *inner*'s return value and exceptions (notably
         DownloadCancelled) pass through untouched. A None *inner* means "download",
         as yt-dlp treats a missing filter.
         """
 
         def _mf(info: Mapping[str, Any], incomplete: bool = False) -> str | None:
-            self._remember_title(info)
+            entry = self._read_entry(info)
+            self._remember_title(entry)
+            self._current_entry = None
+            # "is True": yt-dlp also passes a set of field names, for an extracted video.
+            self._flat_entry_seen = incomplete is True
             reason = inner(info, incomplete=incomplete) if inner is not None else None
+            if reason is None and entry.get("id"):
+                self._current_entry = entry
             if isinstance(reason, str) and reason.startswith(UNAVAILABLE_SKIP_PREFIX):
                 self._skipped_unavailable += 1
             return reason
 
         return _mf
 
-    def _remember_title(self, info: object) -> None:
-        """Cache *info*'s title under its id; silently ignores anything malformed."""
+    @staticmethod
+    def _read_entry(info: object) -> dict[str, Any]:
+        """Copy the fields a failure record needs; {} for anything malformed."""
         # yt-dlp passes a ChainMap, not a dict, so guard on Mapping. A hostile
         # mapping whose .get raises must still never reach yt-dlp.
         if not isinstance(info, Mapping):
-            return
+            return {}
         try:
-            vid = info.get("id")
-            title = info.get("title")
+            entry = {key: info.get(key) for key in _ENTRY_KEYS}
         except Exception as exc:  # capture must never break the filter
-            log_exception(exc, "FailureHook: could not read a playlist entry's title")
-            return
+            log_exception(exc, "FailureHook: could not read a playlist entry")
+            return {}
+        if entry["ie_key"] == "Youtube" and entry["id"] and not entry["webpage_url"]:
+            # A flat Short is listed under /shorts/, which a later success would not match.
+            entry["webpage_url"] = _YOUTUBE_WATCH_URL.format(entry["id"])
+        return entry
+
+    def _remember_title(self, entry: dict[str, Any]) -> None:
+        """Cache *entry*'s title under its id, if it has both."""
+        vid = entry.get("id")
+        title = entry.get("title")
         if isinstance(vid, str) and vid and isinstance(title, str) and title.strip():
             self._titles[vid] = title.strip()
 
@@ -297,6 +324,29 @@ class FailureHook:
         Never raises: it runs inside the download loop.
         """
         self._current_playlist_id = playlist_id_of(url)
+        self._current_entry = None
+
+    def start_next_item(self) -> None:
+        """
+        Forget the previous playlist entry once yt-dlp moves on to the next one.
+
+        yt-dlp hands match_filter a flat entry only when its extractor always returns a
+        single video (YouTube does). For others the previous entry would stay current, and
+        an extractor crash would be filed under a video that was saved.
+        """
+        if not self._flat_entry_seen:
+            self._current_entry = None
+        self._flat_entry_seen = False
+
+    def _buffer_failure(self, info: Mapping[str, Any], vid: str, error: str) -> None:
+        """Buffer *error* under the video that *info* describes."""
+        self._buffered[vid] = make_failed_record(
+            urls=[info.get("webpage_url") or info.get("url") or vid],
+            meta=self.meta,
+            title=info.get("title") or self._title_for(info.get("id")),
+            error=error,
+            playlist_id=info.get("playlist_id") or self._current_playlist_id,
+        )
 
     def __call__(self, d: dict) -> None:
         """Buffer an error event, or discard a buffered failure once the item finishes."""
@@ -306,14 +356,8 @@ class FailureHook:
             vid = self._vid_id(info)
 
             if status == "error":
-                self._buffered[vid] = make_failed_record(
-                    urls=[info.get("webpage_url") or info.get("url") or vid],
-                    meta=self.meta,
-                    title=info.get("title") or self._title_for(info.get("id")),
-                    error=str(
-                        d.get("error") or d.get("fragment_error") or "download error",
-                    ),
-                    playlist_id=info.get("playlist_id") or self._current_playlist_id,
+                self._buffer_failure(
+                    info, vid, str(d.get("error") or d.get("fragment_error") or "download error")
                 )
             elif status == "finished":
                 self._buffered.pop(vid, None)
@@ -327,19 +371,20 @@ class FailureHook:
 
     def record_log_error(self, message: str) -> None:
         """
-        Buffer a per-entry extraction failure parsed out of a yt-dlp ERROR line.
+        Buffer a per-entry failure parsed out of a yt-dlp ERROR line.
 
         Shares ``_buffered`` with the progress-hook path, keyed by video id, so a
         video that fails both ways is reported once, and one that later succeeds
         via a fallback still has its buffered failure discarded on "finished".
 
-        Lines without an ``[extractor] <id>:`` prefix are ignored: those are
-        run-level errors (e.g. a bare "unable to download video data"), which
-        either abort the run and are reported by the caller, or already arrive as
-        a progress event.
+        Only extraction errors carry an ``[extractor] <id>:`` prefix. Any other error
+        ("unable to download video data", "Postprocessing: ...") belongs to the entry
+        wrap_match_filter last let through, and is ignored when there is none.
         """
-        match = _ENTRY_ERROR_RE.match(message.strip())
+        message = message.strip()
+        match = _ENTRY_ERROR_RE.match(message)
         if match is None:
+            self._record_bare_error(message)
             return
         vid = match.group("vid")
         if vid in self._buffered:
@@ -354,6 +399,16 @@ class FailureHook:
             error=match.group("reason").strip(),
             playlist_id=self._current_playlist_id,
         )
+
+    def _record_bare_error(self, message: str) -> None:
+        """Buffer an ERROR line that names no video under the current entry."""
+        match = _BARE_ERROR_RE.match(message)
+        entry = self._current_entry
+        if match is None or entry is None:
+            return
+        vid = progress_item_key(entry)
+        if vid not in self._buffered:
+            self._buffer_failure(entry, vid, match.group("reason").strip())
 
     def unavailable_summary(self) -> str | None:
         """Count this run's private, removed and members-only videos; call before ``flush``."""
@@ -393,14 +448,22 @@ class ErrorCapturingLogger:
         self,
         inner: Any,  # noqa: ANN401 - duck-typed logger proxy target
         on_error_line: Callable[[str], None],
+        on_next_item: Callable[[], None] = lambda: None,
     ) -> None:
-        """Wrap *inner*, forwarding each error line to *on_error_line* as well."""
+        """Wrap *inner*, also reporting each error line and each start of a playlist entry."""
         self._inner = inner
         self._on_error_line = on_error_line
+        self._on_next_item = on_next_item
 
     def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - delegates to arbitrary logger attrs
-        """Delegate debug/warning/and any other logger method to the wrapped logger."""
+        """Delegate warning and any other logger method to the wrapped logger."""
         return getattr(self._inner, name)
+
+    def debug(self, msg: str) -> None:
+        """Note when yt-dlp starts the next playlist entry, then log the line as usual."""
+        if str(msg).startswith(_NEXT_ITEM_PREFIX):
+            self._on_next_item()
+        self._inner.debug(msg)
 
     def error(self, msg: str) -> None:
         """Record the line as a possible per-entry failure, then log it as usual."""

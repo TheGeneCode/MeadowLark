@@ -106,6 +106,9 @@ def build_base_ydl_opts(logger: YdlLogger, qhook: YdlProgressHook) -> dict[str, 
         "logger": logger,
         "progress_hooks": [qhook],
         "windowsfilenames": True,
+        # On a terminal yt-dlp colours "ERROR:", even in what it hands the logger, and then
+        # the ERROR-line parser in failed_downloads.py recognises nothing.
+        "color": "never",
         "socket_timeout": SOCKET_TIMEOUT_SECONDS,
         "max_fragment_retries": MAX_FRAGMENT_RETRIES,
         "mtime": True,
