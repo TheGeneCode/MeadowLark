@@ -8,6 +8,7 @@ managing and executing download tasks in a background thread with wake lock supp
 import logging
 import re
 from collections.abc import Callable
+from functools import partial
 from queue import Queue
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
@@ -399,6 +400,10 @@ class QYTQueue(QThread):
     queue_empty = pyqtSignal()
     history_entry_added = pyqtSignal(dict)
     download_failed = pyqtSignal(dict)
+    # (urls, saved, error) once per queue item, after its history and failure signals.
+    # error is "" when nothing went wrong; saved=False with no error means nothing was
+    # downloaded (already archived, or skipped by the match_filter).
+    item_finished = pyqtSignal(list, bool, str)
 
     def __init__(self, download_queue: Queue) -> None:
         """
@@ -413,6 +418,31 @@ class QYTQueue(QThread):
         self.daemon = True
         self.executor = DownloadExecutor(message_callback=self.message_changed.emit)
         self._announced_deno_wait = False
+        # Outcome of the item being downloaded, for item_finished.
+        self._item_saved = False
+        self._item_error = ""
+
+    def _report_history(self, entry: dict) -> None:
+        """Pass on a history entry; a saved file also overrides an earlier attempt's error."""
+        if entry.get("result") == "SUCCESS":
+            self._item_saved = True
+            self._item_error = ""
+        self.history_entry_added.emit(entry)
+
+    def _report_failure(self, record: dict) -> None:
+        """Pass on a failed-download record and note its error for ``item_finished``."""
+        self._item_error = record["error"]
+        self.download_failed.emit(record)
+
+    def _record_error_line(self, failure_hook: FailureHook, line: str) -> None:
+        """
+        Note a yt-dlp ERROR line for ``item_finished`` and hand it to *failure_hook*.
+
+        Some errors (a 403 on the media itself, a failed postprocessor) name no video, so the
+        hook drops them and this line is their only trace.
+        """
+        self._item_error = line.strip().removeprefix("ERROR:").strip()
+        failure_hook.record_log_error(line)
 
     def _await_deno_warm(self) -> None:
         """
@@ -441,6 +471,8 @@ class QYTQueue(QThread):
             while True:
                 item = self.downloadQueue.get()
                 self._await_deno_warm()
+                self._item_saved = False
+                self._item_error = ""
                 self.message_changed.emit(f"------  Downloading  ------\n{item[0]}")
                 try:
                     self.download(item[0], item[1])
@@ -455,7 +487,7 @@ class QYTQueue(QThread):
                     # Title is the URL here: no network title lookup in the crash path.
                     qmeta = (item[1] or {}).get("qmeta") if isinstance(item[1], dict) else {}
                     first_url = item[0][0] if item[0] else "(unknown)"
-                    self.download_failed.emit(
+                    self._report_failure(
                         make_failed_record(
                             item[0], qmeta, first_url, f"{type(exc).__name__}: {exc}"
                         ),
@@ -464,6 +496,7 @@ class QYTQueue(QThread):
                     self.message_changed.emit(
                         f"------  Finished downloading  ------\n{item[0]}",
                     )
+                self.item_finished.emit(item[0], self._item_saved, self._item_error)
                 if self.downloadQueue.empty():
                     self.queue_empty.emit()
 
@@ -522,12 +555,12 @@ class QYTQueue(QThread):
         """
         try:
             # Ensure history hook is attached with metadata
-            history_logger = HistoryLogger(on_log=self.history_entry_added.emit)
+            history_logger = HistoryLogger(on_log=self._report_history)
             progress_hooks = list(options.get("progress_hooks", []))
             progress_hooks.append(HistoryHook(options.get("qmeta"), logger=history_logger))
             # Captures per-entry errors that ignoreerrors="only_download" swallows
             # during playlist runs, so they never reach the `if not success` path.
-            failure_hook = FailureHook(options.get("qmeta"), on_failure=self.download_failed.emit)
+            failure_hook = FailureHook(options.get("qmeta"), on_failure=self._report_failure)
             progress_hooks.append(failure_hook)
             options["progress_hooks"] = progress_hooks
             # Names the playlist being walked, so an entry failure records its playlist_id and can
@@ -550,7 +583,9 @@ class QYTQueue(QThread):
             had_match_filter = "match_filter" in options
             base_match_filter = options.get("match_filter")
             if capture_extraction_errors:
-                options["logger"] = ErrorCapturingLogger(base_logger, failure_hook.record_log_error)
+                options["logger"] = ErrorCapturingLogger(
+                    base_logger, partial(self._record_error_line, failure_hook)
+                )
                 options["match_filter"] = failure_hook.wrap_match_filter(base_match_filter)
 
             # Delegate download to executor
@@ -578,7 +613,7 @@ class QYTQueue(QThread):
                 # Extract title for logging
                 title = self.executor._extract_title(urls)
                 history_logger.log(site, dtype, title, success=False)
-                self.download_failed.emit(
+                self._report_failure(
                     make_failed_record(urls, meta, title, error_message),
                 )
             # Runs on both paths: a playlist can fail entries while execute()

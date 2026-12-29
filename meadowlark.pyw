@@ -216,6 +216,7 @@ class MyWindow(
         self.downloader.queue_empty.connect(self.handle_queue_empty)
         self.downloader.history_entry_added.connect(self._on_history_entry_added)
         self.downloader.download_failed.connect(self._on_download_failed)
+        self.downloader.item_finished.connect(self._on_podcast_item_finished)
         self.downloader.start()
 
     def _setup_timers(self) -> None:
@@ -503,18 +504,6 @@ class MyWindow(
                 self._set_podcast_indicator("error")
             else:
                 self._set_podcast_indicator("all_good")
-
-        # mark any podcasts that were downloading as completed
-        if self._podcasts_downloading:
-            if getattr(self, "_podcast_last_statuses", None):
-                for s in self._podcast_last_statuses:
-                    if s.get("url") in self._podcasts_downloading:
-                        s["status"] = "Downloaded"
-                # refresh table UI if visible
-                with contextlib.suppress(Exception):
-                    self._refresh_podcast_status_dialog()
-            # clear the set now that we've updated statuses
-            self._podcasts_downloading.clear()
 
         # Cleanup any stored qhook/logger refs to allow GC now that downloads finished
         if hasattr(self, "_active_qhooks"):

@@ -2,8 +2,9 @@
 
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -515,6 +516,40 @@ class TestQYTQueue:
         assert queue.get.call_count == 3
         assert any("Download error" in m and "fails" in m for m in messages)
         assert any("Finished downloading" in m and "ok" in m for m in messages)
+
+    def test_run_item_finished_reports_only_its_own_outcome_before_queue_empty(self) -> None:
+        """Neither an error nor a saved file may carry over to the next queue item."""
+        queue: Queue = Queue()
+        for name in ("fails", "idle-1", "saves", "idle-2"):
+            queue.put(([name], {}))
+        ydl_queue = QYTQueue(queue)
+
+        def download(urls: list, _options: dict) -> None:
+            if urls == ["fails"]:
+                ydl_queue._report_failure({"error": "boom"})
+            elif urls == ["saves"]:
+                ydl_queue._report_history({"result": "SUCCESS"})
+
+        events: list[tuple] = []
+        ydl_queue.item_finished.connect(lambda *args: events.append(args))
+        ydl_queue.queue_empty.connect(lambda: events.append(("queue_empty",)))
+
+        with (
+            patch("src.qyt.keep"),
+            patch.object(ydl_queue, "_await_deno_warm"),
+            patch.object(ydl_queue, "download", side_effect=download),
+            patch.object(queue, "get", partial(queue.get, block=False)),
+            pytest.raises(Empty),
+        ):
+            ydl_queue.run()
+
+        assert events == [
+            (["fails"], False, "boom"),
+            (["idle-1"], False, ""),
+            (["saves"], True, ""),
+            (["idle-2"], False, ""),
+            ("queue_empty",),
+        ]
 
     def test_extract_title_from_urls(self) -> None:
         """Test _extract_title returns URL if extraction fails."""

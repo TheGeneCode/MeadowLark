@@ -39,6 +39,13 @@ from src.unavailable_videos import load_known_unavailable_ids
 from src.window_base import WindowState
 from src.ydl_options import build_podcast_outtmpl, podcast_base_dir
 
+_ERROR_STATUS_PREFIX = "Error: "
+
+
+def is_error_status(status_entry: dict) -> bool:
+    """Say whether checking this podcast failed (not whether downloading its episode did)."""
+    return (status_entry.get("status") or "").startswith(_ERROR_STATUS_PREFIX)
+
 
 def _make_podcast_status_entry(
     podcast: str,
@@ -86,8 +93,8 @@ class PodcastCheckMixin(WindowState):
         self._podcast_last_statuses: list[dict] = []
         # Latest-URL cache: maps playlist_url -> {"latest_url": str, "latest_ts": int|None, "fetched_at": float}
         self._podcast_latest_url_cache: dict[str, dict] = {}
-        # track podcasts for which a Download Now request is in progress
-        self._podcasts_downloading: set[str] = set()
+        # Active Download Now requests: podcast URL -> URL of the episode it queued
+        self._podcasts_downloading: dict[str, str] = {}
         # default indicator to unknown/all good
         self._set_podcast_indicator("all_good")
 
@@ -159,6 +166,9 @@ class PodcastCheckMixin(WindowState):
                         statuses,
                     )
                 finally:
+                    # Here, not in _on_podcast_check_finished: Download Now calls that too, and
+                    # must not let a second check replace the refs of one still running.
+                    self._podcast_check_running = False
                     # Clear stored refs
                     self._podcast_worker = None
                     self._podcast_worker_thread = None
@@ -424,7 +434,7 @@ class PodcastCheckMixin(WindowState):
                         _make_podcast_status_entry(
                             _label_from_comments(url, audio_pl_comments) or url,
                             url,
-                            status=f"Error: {e}",
+                            status=f"{_ERROR_STATUS_PREFIX}{e}",
                             latest_date="(error)",
                         ),
                     )
@@ -607,7 +617,6 @@ class PodcastCheckMixin(WindowState):
             to_download,
             self._podcast_pending_urls,
         )
-        self._podcast_check_running = False
 
         if not had_error and not to_download and not self._podcast_pending_urls:
             self.logEdit.appendPlainText(

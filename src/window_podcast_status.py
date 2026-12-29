@@ -27,9 +27,11 @@ from src.config import PODCAST_STATUS_GEOMETRY_KEY, YDL_COMMON_ERRORS
 from src.logging_utils import log_exception
 from src.playlist_utils import detect_site_from_urls
 from src.podcast_filtering import parse_scheduled_time_from_error, parse_video_id_from_error
+from src.release_status import is_not_yet_released
 from src.unavailable_videos import load_known_unavailable_ids
 from src.window_base import WindowState
 from src.window_geometry import GeometryMemoryDialog
+from src.window_podcast_check import is_error_status
 from src.ydl_utils import extract_playlist_info
 
 # First-run size of the Podcast Status window, matching the other list dialogs
@@ -368,9 +370,12 @@ class PodcastStatusMixin(WindowState):
         playlist_url = st.get("url")
         if not playlist_url:
             return
-
-        # register that this podcast is actively downloading
-        self._podcasts_downloading.add(playlist_url)
+        if playlist_url in self._podcasts_downloading:
+            # The archive does not list the episode yet, so the filter would queue it again.
+            self.logEdit.appendPlainText(
+                f"Already downloading {st.get('podcast') or playlist_url}; Download Now ignored.",
+            )
+            return
 
         # build ydl options similarly to the normal request path
         _, _, ydl_opts = self._create_download_context()
@@ -391,6 +396,12 @@ class PodcastStatusMixin(WindowState):
             known_unavailable=load_known_unavailable_ids(),
         )
 
+        # Only a queued episode is "Downloading". Otherwise keep the filter's status (error,
+        # "Unavailable", "Downloaded", ...). One podcast yields at most one episode.
+        if to_download:
+            self._podcasts_downloading[playlist_url] = to_download[0]["url"]
+            statuses2 = [{**s, "status": "Downloading"} for s in statuses2]
+
         # merge the single returned status into the existing list so we don't wipe
         # out the other rows in the status table
         current = list(getattr(self, "_podcast_last_statuses", []))
@@ -401,27 +412,51 @@ class PodcastStatusMixin(WindowState):
                 found = True
                 # take the new entry if available
                 new = next((x for x in statuses2 if x.get("url") == playlist_url), None)
-                if new:
-                    new = dict(new)
-                    # mark downloading regardless of what the filter says
-                    new["status"] = "Downloading"
-                    updated.append(new)
-                else:
-                    updated.append(s)
+                updated.append(new or s)
             else:
                 updated.append(s)
         if not found:
             # podcast wasn't previously in table, just append new entries
-            for item in statuses2:
-                new_item = dict(item)
-                new_item["status"] = "Downloading"
-                updated.append(new_item)
-        # pass merged list to handler so UI keeps all rows
-        self._on_podcast_check_finished(
-            to_download,
-            pending,
-            had_error,
-            ydl_opts,
-            messages,
-            updated,
+            updated.extend(statuses2)
+        # The handler replaces the state of all podcasts, so pass on what the others had.
+        others_pending = self._podcast_pending_urls - {st.get("latest_url")}
+        # The error flag is not per podcast: it is this row's alone only if this row shows the
+        # error and no other does (a crashed check sets the flag without any error row).
+        others = [s for s in current if s.get("url") != playlist_url]
+        others_error = self._last_podcast_check_error and (
+            not is_error_status(st) or any(is_error_status(s) for s in others)
         )
+        try:
+            self._on_podcast_check_finished(
+                to_download,
+                [*others_pending, *pending],
+                had_error or others_error,
+                ydl_opts,
+                messages,
+                updated,
+            )
+        except Exception:
+            # Perhaps never queued, so item_finished may never come: allow another try.
+            self._podcasts_downloading.pop(playlist_url, None)
+            raise
+
+    def _on_podcast_item_finished(self, urls: list, saved: bool, error: str) -> None:
+        """Show how a Download Now ended, once the worker is done with its queue item."""
+        finished = {p for p, episode in self._podcasts_downloading.items() if urls == [episode]}
+        if not finished:
+            return
+        if error:
+            # A not-yet-released episode is parked in Pending Downloads, not failed.
+            status = "Upcoming" if is_not_yet_released(error) else f"Failed: {error}"
+        else:
+            status = "Downloaded" if saved else "Nothing downloaded (see log)"
+        for playlist_url in finished:
+            del self._podcasts_downloading[playlist_url]
+        for s in self._podcast_last_statuses:
+            if s.get("url") in finished:
+                s["status"] = status
+        try:
+            self._refresh_podcast_status_dialog()
+        except (RuntimeError, AttributeError) as exc:
+            # An exception escaping a Qt slot aborts the interpreter.
+            log_exception(exc, "Error refreshing Podcast Status dialog")

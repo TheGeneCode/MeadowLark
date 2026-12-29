@@ -47,7 +47,9 @@ class WindowState(_QWidgetBase):
         # Podcast state set up by PodcastCheckMixin._setup_podcast_state.
         _podcast_last_statuses: list[dict]
         _podcast_latest_url_cache: dict[str, dict]
-        _podcasts_downloading: set[str]
+        _podcasts_downloading: dict[str, str]
+        _podcast_pending_urls: set[str]
+        _last_podcast_check_error: bool
         # Custom widgets with extra attributes (originalText, playlist_path); typed loosely.
         labelAudio: Any  # noqa: N815
         buttonAudioPlaylists: Any  # noqa: N815
