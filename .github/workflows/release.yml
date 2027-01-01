@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # release notes need the previous tag
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache in the job that publishes artifacts: a restored cache is input we did not build.
           enable-cache: false
@@ -143,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache in a job that publishes artifacts: a restored cache is input we did not build.
           enable-cache: false
@@ -319,7 +319,7 @@ jobs:
           $lines -join "`n" | Out-File -FilePath release_notes.md -Encoding utf8
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           body_path: release_notes.md
           files: |
